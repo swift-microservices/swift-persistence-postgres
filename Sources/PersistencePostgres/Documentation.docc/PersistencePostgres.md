@@ -18,7 +18,7 @@ their lifetime, and a nonescaping closure does not prevent its arguments from be
 Repositories inside the scope use PostgresNIO directly. This package adds no query, row, or
 connection abstraction of its own; the driver's types are that layer.
 
-## Example
+### Example
 
 The application's scope builds its repositories on the transaction's connection, and the
 composition root builds one database over the pool:
