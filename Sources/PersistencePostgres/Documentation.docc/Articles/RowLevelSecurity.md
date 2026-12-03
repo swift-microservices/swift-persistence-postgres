@@ -2,7 +2,13 @@
 
 Binding the tenant to the transaction so that policies can isolate it.
 
-## Policies isolate tenants
+## Overview
+
+A row-level security policy reads the tenant from a setting that is local to the transaction.
+The sections below describe the policy, how long the setting lasts, where the tenant is bound,
+and what a transaction does when nothing is bound.
+
+### Policies isolate tenants
 
 Postgres row-level security is tenant isolation: a policy on a table decides which rows a
 statement sees and writes, and the policy can read the tenant from a configuration parameter
@@ -29,14 +35,14 @@ reads a role is authorization done in SQL, where it cannot be tested with the re
 domain. The application's side is to make sure `app.caller_user_id` is set for the tenant before
 any statement in the transaction runs. That is what ``PostgresSettings`` are for.
 
-## Settings are transaction-local
+### Settings are transaction-local
 
 ``PostgresDatabase`` applies every setting with `set_config(name, value, true)`. The `true`
 makes the setting local to the transaction: visible to every statement inside it, and discarded
 when it ends, by commit or by rollback. A pooled connection therefore never carries one caller's
 settings into the next caller's transaction, whatever happened to the task that held it.
 
-## Where the tenant is bound
+### Where the tenant is bound
 
 The tenant is known where a request enters the process. That layer binds the setting into the
 task's `OperationContext`, beside whatever identity it already binds there, and every transaction
@@ -53,7 +59,7 @@ return try await OperationContext.withContext(operationContext) {
 Constant settings, such as `application_name`, are given to the database when it is built.
 Settings from the context are applied over them.
 
-## Nothing bound means nothing applied
+### Nothing bound means nothing applied
 
 A transaction begun with no settings in the context runs with only the constants. Under a policy
 like the one above that read returns no rows rather than failing. Write policies so that an
