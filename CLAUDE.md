@@ -5,10 +5,14 @@ This package is the Postgres driver for swift-persistence. Read this before chan
 ## What this package is
 
 - One product, `PersistencePostgres`: `PostgresDatabase`, `PostgresScope`, `PostgresSettings`,
-  the `OperationContext` key the settings are bound under, and `PostgresClient.withClient` for a
-  client that lives as long as one operation.
-- It depends on swift-persistence by tag, PostgresNIO, swift-log, and swift-operation-context.
-  Nothing else.
+  the `OperationContext` key the settings are bound under, `PostgresClient.withClient` for a
+  client that lives as long as one operation, and, behind the `Configuration` trait,
+  `PostgresClient.Configuration.init(config:)`.
+- It depends on swift-persistence by tag, PostgresNIO, swift-log, and swift-operation-context, and,
+  only when the `Configuration` trait is enabled (the default), on swift-configuration with its own
+  traits off (`traits: []`). Nothing else.
+- `Configuration` is a package trait, enabled by default. Code that uses swift-configuration is
+  wrapped in `#if Configuration`, and the package builds and tests with `--disable-default-traits`.
 - Every unit of work is a transaction. Settings are applied with `set_config(name, value, true)`
   and are therefore transaction-local.
 
@@ -20,7 +24,9 @@ This package is the Postgres driver for swift-persistence. Read this before chan
 - Query, row, or connection abstractions. PostgresNIO's types are that layer.
 - Knowledge of what a caller is. The application binds `OperationContext.postgresSettings` where it
   establishes the caller; this package only reads them.
-- Migrations, pool configuration, TLS. Those are the composition root's.
+- Migrations, pool sizing and timeouts. Those are the composition root's. `init(config:)` reads only
+  the connection keys (host, port, database, user, password, TLS) from a reader the caller has
+  already scoped; it never scopes the reader itself.
 
 ## Swift
 
@@ -34,6 +40,11 @@ This package is the Postgres driver for swift-persistence. Read this before chan
   context settings merged with context winning, scope built on the transaction's connection.
 - `withClient` is proven without a server: caller isolation, a thrown error stopping the client
   and reaching the caller, and cancellation stopping the client.
+- `init(config:)` is proven without a server, from an `InMemoryProvider`: every key read, a reader
+  scoped per role, TLS required with full verification by default, `disable`, trust roots from a
+  file, and a missing required key, an out-of-range port, an unknown `tls.mode`, and a trust-roots
+  path with TLS disabled or unreadable each failing with an error that names the key. These tests
+  are wrapped in `#if Configuration`.
 - Doc comments on every public declaration; the DocC catalog is the long-form explanation.
 - Use the checked-in `.swift-format`, copied exactly from apple/swift-temporal-sdk at
   `508797b5468dbc532f77c317bf9df0cb3231f5c1`: four-space indentation, 150-column lines,

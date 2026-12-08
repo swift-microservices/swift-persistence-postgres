@@ -11,6 +11,8 @@ per-transaction settings so that Postgres row-level security can isolate one cal
 
 - 🚀 One type, `PostgresDatabase`, turns a connection pool into a swift-persistence `Database`
 - 🔒 Per-call settings for row-level security, bound once where the caller becomes known
+- ⚙️ Client configuration read from [swift-configuration](https://github.com/apple/swift-configuration),
+  one scoped reader per database role, behind a default trait
 - 📦 Built on [PostgresNIO](https://github.com/vapor/postgres-nio) 1.33.1, with no query layer
   of its own
 - 🔧 Swift 6.3, macOS 15 or Linux, tested against PostgreSQL 18
@@ -43,6 +45,8 @@ the driver's types are that layer.
   across suspension, so an actor can use its own state inside it
 - ⏱️ **Clients for one operation**: `PostgresClient.withClient` runs a client for exactly as long
   as one operation, such as applying migrations at startup
+- ⚙️ **Configuration**: `PostgresClient.Configuration(config:)` reads host, port, database, user,
+  password, and TLS from a swift-configuration reader, with TLS required by default
 
 ## 🏁 Getting Started
 
@@ -60,7 +64,7 @@ Add the package, and the libraries your repositories use alongside it, to your `
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/swift-microservices/swift-persistence-postgres.git", from: "1.0.0"),
+    .package(url: "https://github.com/swift-microservices/swift-persistence-postgres.git", from: "1.1.0"),
     .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.33.1"),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.15.0"),
 ],
@@ -153,6 +157,57 @@ Finish all work using the scope before the closure returns or throws. The scope 
 repositories are bound to the transaction: don't retain them, or use them from tasks that outlive
 the closure. While the closure is suspended, other work on the caller's actor may run, and a
 rollback does not undo changes the closure made to in-memory state.
+
+#### Reading the client configuration from swift-configuration
+
+`PostgresClient.Configuration(config:)` reads one pool's connection from a swift-configuration
+`ConfigReader`. It reads its keys from the reader it is given, so scope the reader once per database
+role and each pool gets its own credentials from the same source:
+
+```swift
+import Configuration
+import PersistencePostgres
+import PostgresNIO
+
+let config = ConfigReader(provider: EnvironmentVariablesProvider())
+
+// POSTGRES_APP_HOST, POSTGRES_APP_USER, POSTGRES_APP_PASSWORD, ...
+let appConfiguration = try PostgresClient.Configuration(config: config.scoped(to: "postgres.app"))
+// POSTGRES_MIGRATOR_HOST, POSTGRES_MIGRATOR_USER, POSTGRES_MIGRATOR_PASSWORD, ...
+let migratorConfiguration = try PostgresClient.Configuration(config: config.scoped(to: "postgres.migrator"))
+```
+
+| Key | Type | Required | Default |
+| --- | --- | --- | --- |
+| `host` | string | yes | |
+| `port` | int, 1–65535 | no | `5432` |
+| `database` | string | yes | |
+| `user` | string | yes | |
+| `password` | string, secret | yes | |
+| `tls.mode` | `require` or `disable` | no | `require` |
+| `tls.trustRootsPath` | string, path to a PEM file | no | the system's trust roots |
+
+With `tls.mode` `require`, the client connects only over TLS 1.2 or later and verifies the
+server's certificate chain and that the certificate names `host`. `tls.trustRootsPath` replaces the
+system's trust roots with the certificate authorities in that file, such as your cloud provider's
+CA bundle; it is read when the configuration is created, so a missing or unreadable file fails at
+startup. Set `tls.mode` to `disable` only where the network to the server is private. A missing
+required key, a port out of range, an unknown `tls.mode`, or `tls.trustRootsPath` set with TLS
+disabled throws an error that names the key. Pool size and timeouts keep PostgresNIO's defaults;
+set them on the returned configuration's `options`.
+
+The target that calls it also depends on swift-configuration's `Configuration` product
+([swift-configuration](https://github.com/apple/swift-configuration) `from: "1.6.0"`). The
+initializer is behind this package's `Configuration` trait, which is on by default. To build
+without swift-configuration, turn the default traits off:
+
+```swift
+.package(
+    url: "https://github.com/swift-microservices/swift-persistence-postgres.git",
+    from: "1.1.0",
+    traits: []
+),
+```
 
 #### Row-level security with a per-transaction setting
 
@@ -262,7 +317,7 @@ tests can hand the use case a database whose scope holds in-memory repositories.
 - Swift versions: CI tests Swift 6.3 and 6.4 on Linux (x86_64 and aarch64, plus the static Linux
   SDK), along with nightly toolchains, against PostgreSQL 18.
 - Dependencies: PostgresNIO 1.33.1, swift-persistence 1.0, swift-operation-context 1.0, swift-log
-  1.15.
+  1.15, and, with the default `Configuration` trait, swift-configuration 1.6.
 
 ## 🛠️ Support
 
@@ -282,6 +337,7 @@ PostgreSQL 18 if installed and otherwise a `postgres:18` container through `dock
 
 ```sh
 scripts/test.sh                                                      # starts an ephemeral Postgres, runs swift test, stops it
+scripts/test.sh --disable-default-traits                             # the same, without the Configuration trait
 swift-format lint --strict --recursive Package.swift Sources Tests  # what the soundness check runs
 ```
 

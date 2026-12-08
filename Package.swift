@@ -30,11 +30,19 @@ let package = Package(
             targets: ["PersistencePostgres"]
         )
     ],
+    traits: [
+        .trait(
+            name: "Configuration",
+            description: "Builds a PostgresClient configuration from a swift-configuration ConfigReader."
+        ),
+        .default(enabledTraits: ["Configuration"]),
+    ],
     dependencies: [
         .package(url: "https://github.com/swift-microservices/swift-persistence.git", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.15.0"),
         .package(url: "https://github.com/swift-microservices/swift-operation-context.git", from: "1.0.0"),
         .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.33.1"),
+        .package(url: "https://github.com/apple/swift-configuration.git", from: "1.6.0", traits: []),
     ],
     targets: [
         .target(
@@ -44,6 +52,7 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "OperationContext", package: "swift-operation-context"),
                 .product(name: "PostgresNIO", package: "postgres-nio"),
+                .product(name: "Configuration", package: "swift-configuration", condition: .when(traits: ["Configuration"])),
             ],
             swiftSettings: swiftSettings
         ),
@@ -55,6 +64,7 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "OperationContext", package: "swift-operation-context"),
                 .product(name: "PostgresNIO", package: "postgres-nio"),
+                .product(name: "Configuration", package: "swift-configuration", condition: .when(traits: ["Configuration"])),
             ],
             swiftSettings: swiftSettings
         ),
