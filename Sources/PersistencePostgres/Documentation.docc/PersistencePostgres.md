@@ -61,10 +61,11 @@ let app = try PostgresClient.Configuration(config: config.scoped(to: "postgres.a
 let migrator = try PostgresClient.Configuration(config: config.scoped(to: "postgres.migrator"))
 ```
 
-The keys are `host`, `port`, `database`, `user`, `password`, `tls.mode`, and
-`tls.trustRootsPath`. TLS is required, with full certificate and host name verification, unless
-`tls.mode` is `disable`. ``PostgresNIO/PostgresClient/Configuration/init(config:)`` documents each
-key, its type, and its default.
+The keys are `host`, `port`, `database`, `user`, `password`, `tls.mode`, `tls.trustRootsPath`,
+`tls.certificatePath`, and `tls.privateKeyPath`. TLS is required, with full certificate and host
+name verification, unless `tls.mode` is `disable`.
+``PostgresNIO/PostgresClient/Configuration/init(config:)`` documents each key, its type, and its
+default.
 
 ## Topics
 

@@ -4,6 +4,7 @@
 
 #if Configuration
 public import Configuration
+import NIOSSL
 public import PostgresNIO
 
 extension PostgresClient.Configuration {
@@ -30,22 +31,31 @@ extension PostgresClient.Configuration {
     /// - `password` (string, required, secret): The role's password.
     /// - `tls.mode` (string, optional, default: `require`): Whether to connect over TLS. One of:
     ///   - `require`: Connect only over TLS, verifying the server's certificate chain and that it
-    ///     names `host`, with TLS 1.2 or later. A server that does not offer TLS fails the
-    ///     connection.
+    ///     names `host`. A server that does not offer TLS fails the connection.
     ///   - `disable`: Connect without TLS. Use it only where the network between the service
-    ///     and the server is private.
+    ///     and the server is private. The other `tls` keys are ignored.
     /// - `tls.trustRootsPath` (string, optional, default: the system's trust roots): The path to
     ///   a PEM file of the certificate authorities that sign the server's certificate, such as a
-    ///   cloud provider's CA bundle. It replaces the system's trust roots, and is read when the
-    ///   configuration is created. Only valid when `tls.mode` is `require`.
+    ///   cloud provider's CA bundle. It replaces the system's trust roots; verification of the
+    ///   chain and of `host` stays on either way.
+    /// - `tls.certificatePath` (string, optional): The path to a PEM file holding a client
+    ///   certificate chain, for a server that authenticates roles by certificate. Set together
+    ///   with `tls.privateKeyPath`, or not at all.
+    /// - `tls.privateKeyPath` (string, optional, secret): The path to the PEM private key of the
+    ///   client certificate. Set together with `tls.certificatePath`, or not at all.
+    ///
+    /// The client certificate and key are read once, when the configuration is created, and the
+    /// client keeps using them until it is recreated. A caller that rotates them without a restart
+    /// builds its own `TLSConfiguration`, for example with NIOCertificateReloading, and passes it
+    /// to PostgresNIO directly.
     ///
     /// Pool size, timeouts, and the rest of `options` keep PostgresNIO's defaults; set them on the
     /// returned value.
     ///
     /// - Parameter config: The reader to read the keys from, already scoped by the caller.
     /// - Throws: An error naming the key when a required key is missing, `port` is out of
-    ///   range, `tls.mode` is not one of the values above, `tls.trustRootsPath` is set with TLS
-    ///   disabled, or the file it names holds no readable certificate.
+    ///   range, `tls.mode` is not one of the values above, only one of `tls.certificatePath` and
+    ///   `tls.privateKeyPath` is set, or either file cannot be read as PEM.
     public init(config: ConfigReader) throws {
         let host = try config.requiredString(forKey: "host")
         let port = config.int(forKey: "port", default: 5432)
@@ -68,23 +78,28 @@ extension PostgresClient.Configuration {
 
     private static func tls(config: ConfigReader) throws -> TLS {
         let mode = config.string(forKey: "tls.mode", default: "require")
-        let trustRootsPath = config.string(forKey: "tls.trustRootsPath")
-
         switch mode {
         case "disable":
-            guard trustRootsPath == nil else {
-                throw PostgresConfigurationError(
-                    key: "tls.trustRootsPath",
-                    reason: "is set, but tls.mode is disable; remove it or set tls.mode to require"
-                )
-            }
             return .disable
 
         case "require":
             var tlsConfiguration = TLSConfiguration.makeClientConfiguration()
-            tlsConfiguration.minimumTLSVersion = .tlsv12
-            if let trustRootsPath {
-                tlsConfiguration.trustRoots = .certificates(try Self.certificates(atPath: trustRootsPath))
+            if let trustRootsPath = config.string(forKey: "tls.trustRootsPath") {
+                tlsConfiguration.trustRoots = .file(trustRootsPath)
+            }
+
+            let certificatePath = config.string(forKey: "tls.certificatePath")
+            let privateKeyPath = config.string(forKey: "tls.privateKeyPath", isSecret: true)
+            switch (certificatePath, privateKeyPath) {
+            case (nil, nil):
+                break
+            case (let certificatePath?, let privateKeyPath?):
+                tlsConfiguration.certificateChain = try Self.certificateChain(atPath: certificatePath)
+                tlsConfiguration.privateKey = .privateKey(try Self.privateKey(atPath: privateKeyPath))
+            case (nil, _?):
+                throw PostgresConfigurationError(key: "tls.certificatePath", reason: "is required when tls.privateKeyPath is set")
+            case (_?, nil):
+                throw PostgresConfigurationError(key: "tls.privateKeyPath", reason: "is required when tls.certificatePath is set")
             }
             return .require(tlsConfiguration)
 
@@ -93,17 +108,25 @@ extension PostgresClient.Configuration {
         }
     }
 
-    private static func certificates(atPath path: String) throws -> [NIOSSLCertificate] {
+    private static func certificateChain(atPath path: String) throws -> [NIOSSLCertificateSource] {
         let certificates: [NIOSSLCertificate]
         do {
             certificates = try NIOSSLCertificate.fromPEMFile(path)
         } catch {
-            throw PostgresConfigurationError(key: "tls.trustRootsPath", reason: "could not be read as PEM from \(path): \(error)")
+            throw PostgresConfigurationError(key: "tls.certificatePath", reason: "could not be read as PEM from \(path): \(error)")
         }
         guard !certificates.isEmpty else {
-            throw PostgresConfigurationError(key: "tls.trustRootsPath", reason: "names \(path), which holds no PEM certificate")
+            throw PostgresConfigurationError(key: "tls.certificatePath", reason: "names \(path), which holds no PEM certificate")
         }
-        return certificates
+        return certificates.map { .certificate($0) }
+    }
+
+    private static func privateKey(atPath path: String) throws -> NIOSSLPrivateKey {
+        do {
+            return try NIOSSLPrivateKey(file: path, format: .pem)
+        } catch {
+            throw PostgresConfigurationError(key: "tls.privateKeyPath", reason: "could not be read as a PEM private key from \(path): \(error)")
+        }
     }
 }
 

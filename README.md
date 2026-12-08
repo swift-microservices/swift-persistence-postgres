@@ -171,9 +171,9 @@ import PostgresNIO
 
 let config = ConfigReader(provider: EnvironmentVariablesProvider())
 
-// POSTGRES_APP_HOST, POSTGRES_APP_USER, POSTGRES_APP_PASSWORD, ...
+// POSTGRES_APP_HOST, POSTGRES_APP_USER, POSTGRES_APP_PASSWORD, POSTGRES_APP_TLS_MODE, ...
 let appConfiguration = try PostgresClient.Configuration(config: config.scoped(to: "postgres.app"))
-// POSTGRES_MIGRATOR_HOST, POSTGRES_MIGRATOR_USER, POSTGRES_MIGRATOR_PASSWORD, ...
+// POSTGRES_MIGRATOR_HOST, POSTGRES_MIGRATOR_USER, POSTGRES_MIGRATOR_PASSWORD, POSTGRES_MIGRATOR_TLS_MODE, ...
 let migratorConfiguration = try PostgresClient.Configuration(config: config.scoped(to: "postgres.migrator"))
 ```
 
@@ -186,15 +186,22 @@ let migratorConfiguration = try PostgresClient.Configuration(config: config.scop
 | `password` | string, secret | yes | |
 | `tls.mode` | `require` or `disable` | no | `require` |
 | `tls.trustRootsPath` | string, path to a PEM file | no | the system's trust roots |
+| `tls.certificatePath` | string, path to a PEM file | with `tls.privateKeyPath` | no client certificate |
+| `tls.privateKeyPath` | string, path to a PEM file, secret | with `tls.certificatePath` | no client certificate |
 
-With `tls.mode` `require`, the client connects only over TLS 1.2 or later and verifies the
-server's certificate chain and that the certificate names `host`. `tls.trustRootsPath` replaces the
-system's trust roots with the certificate authorities in that file, such as your cloud provider's
-CA bundle; it is read when the configuration is created, so a missing or unreadable file fails at
-startup. Set `tls.mode` to `disable` only where the network to the server is private. A missing
-required key, a port out of range, an unknown `tls.mode`, or `tls.trustRootsPath` set with TLS
-disabled throws an error that names the key. Pool size and timeouts keep PostgresNIO's defaults;
-set them on the returned configuration's `options`.
+With `tls.mode` `require`, the client connects only over TLS and verifies the server's certificate
+chain and that the certificate names `host`. `tls.trustRootsPath` replaces the system's trust roots
+with the certificate authorities in that file, such as your cloud provider's CA bundle; the
+verification stays on either way. `tls.certificatePath` and `tls.privateKeyPath` give the client a
+certificate, for a server that authenticates roles by certificate; set both or neither. They are
+read once, when the configuration is created: to rotate a client certificate without a restart,
+build your own `TLSConfiguration` (for example with NIOCertificateReloading) and pass it to
+PostgresNIO directly. Set `tls.mode` to `disable` only where the network to the server is private;
+the other `tls` keys are then ignored.
+
+A missing required key, a port out of range, an unknown `tls.mode`, half a client certificate pair,
+or a client certificate or key that cannot be read throws an error that names the key. Pool size
+and timeouts keep PostgresNIO's defaults; set them on the returned configuration's `options`.
 
 The target that calls it also depends on swift-configuration's `Configuration` product
 ([swift-configuration](https://github.com/apple/swift-configuration) `from: "1.6.0"`). The
@@ -317,7 +324,7 @@ tests can hand the use case a database whose scope holds in-memory repositories.
 - Swift versions: CI tests Swift 6.3 and 6.4 on Linux (x86_64 and aarch64, plus the static Linux
   SDK), along with nightly toolchains, against PostgreSQL 18.
 - Dependencies: PostgresNIO 1.33.1, swift-persistence 1.0, swift-operation-context 1.0, swift-log
-  1.15, and, with the default `Configuration` trait, swift-configuration 1.6.
+  1.15, and, with the default `Configuration` trait, swift-configuration 1.6 and swift-nio-ssl 2.25.
 
 ## 🛠️ Support
 
