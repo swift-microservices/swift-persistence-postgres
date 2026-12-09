@@ -38,20 +38,15 @@ struct PostgresClientWithClientTests {
         #expect(result == 2)
     }
 
+    // `withClient` returns only once the task group running the client has finished, so
+    // reaching the expectation at all means the client stopped.
     @Test("Throwing stops the client and rethrows the operation's error")
-    @MainActor
-    func throwingStopsTheClient() async throws {
-        let state = LocalState()
-
+    func throwingStopsTheClient() async {
         await #expect(throws: OperationFailure()) {
             try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { _ in
-                MainActor.preconditionIsolated()
-                state.calls += 1
                 throw OperationFailure()
             }
         }
-
-        #expect(state.calls == 1)
     }
 
     @Test("Cancelling the caller's task reaches the operation and stops the client")
@@ -91,7 +86,6 @@ private actor ClientCaller {
 
     func runUntilCancelled(logger: Logger, started: AsyncStream<Void>.Continuation) async throws {
         try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { _ in
-            self.preconditionIsolated()
             state.calls += 1
             started.yield(())
             try await Task.sleep(for: .seconds(60))

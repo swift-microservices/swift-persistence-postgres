@@ -27,15 +27,14 @@ composition root builds one database over the pool:
 struct PostgresPostsScope: PostgresScope, CreatePostUseCaseScope {
     let postRepository: any PostRepository
 
-    init(connection: PostgresConnection, logger: Logger) {
-        self.postRepository = PostgresPostRepository(connection: connection, logger: logger)
+    init(connection: PostgresConnection) {
+        self.postRepository = PostgresPostRepository(connection: connection)
     }
 }
 
 let database = PostgresDatabase<PostgresPostsScope>(
     client: client,
-    settings: ["application_name": "posts"],
-    logger: logger
+    settings: ["application_name": "posts"]
 )
 ```
 
@@ -48,6 +47,28 @@ return try await OperationContext.withContext(operationContext) {
     try await next(request, context)
 }
 ```
+
+### Logging
+
+``PostgresDatabase`` logs to swift-log's task-local `Logger.current`, read as each transaction
+begins: the transaction and its `set_config` queries use the logger of the task that calls
+``PostgresDatabase/withTransaction(_:)``. Repositories pass `Logger.current` to PostgresNIO's
+`query` and `execute` as well, so a `withLogger` scope bound where a request or task begins covers
+every query under it:
+
+```swift
+func create(title: String) async throws {
+    try await connection.query("INSERT INTO posts (title) VALUES (\(title))", logger: Logger.current)
+}
+```
+
+The logger given to ``PostgresNIO/PostgresClient/withClient(configuration:isolation:logger:operation:)``
+is the pool's background logger, for the life of the client.
+
+Code that passes a logger explicitly still compiles, with deprecation warnings.
+``PostgresDatabase/init(client:settings:logger:)`` binds its logger as `Logger.current` while each
+transaction runs, and a scope that implements ``PostgresScope/init(connection:logger:)`` is built
+with `Logger.current`. A scope implements exactly one of the two initializers.
 
 ### Configuration
 

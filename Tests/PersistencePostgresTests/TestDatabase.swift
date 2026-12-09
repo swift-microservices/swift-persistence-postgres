@@ -5,6 +5,7 @@
 import Logging
 import PersistencePostgres
 import PostgresNIO
+import Synchronization
 import Testing
 
 #if canImport(FoundationEssentials)
@@ -65,13 +66,49 @@ extension Trait where Self == RequiresDatabaseTrait {
 /// The scope under test: the transaction's connection, so a test can query inside it.
 struct ConnectionScope: PostgresScope {
     let connection: PostgresConnection
-    let logger: Logger
 
     func setting(_ name: String) async throws -> String? {
-        let rows = try await connection.query("SELECT current_setting(\(name), true)", logger: logger)
+        let rows = try await connection.query("SELECT current_setting(\(name), true)", logger: Logger.current)
         for try await (value) in rows.decode(String?.self) {
             return value.flatMap { $0.isEmpty ? nil : $0 }
         }
         return nil
+    }
+}
+
+/// A scope written against the logger initializer, keeping the logger it is given.
+@available(*, deprecated, message: "Exercises the logger initializers kept for source compatibility.")
+struct LoggerScope: PostgresScope {
+    let logger: Logger
+
+    init(connection: PostgresConnection, logger: Logger) {
+        self.logger = logger
+    }
+}
+
+/// The messages a ``RecordingLogHandler`` received.
+final class LogRecords: Sendable {
+    private let storage = Mutex<[String]>([])
+
+    var messages: [String] { storage.withLock { $0 } }
+
+    func append(_ message: String) {
+        storage.withLock { $0.append(message) }
+    }
+}
+
+/// A log handler that records every message it receives.
+struct RecordingLogHandler: LogHandler {
+    let records: LogRecords
+    var metadata: Logger.Metadata = [:]
+    var logLevel: Logger.Level = .trace
+
+    subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+        get { metadata[key] }
+        set { metadata[key] = newValue }
+    }
+
+    func log(event: LogEvent) {
+        records.append(event.message.description)
     }
 }
