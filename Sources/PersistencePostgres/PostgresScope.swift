@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 // See LICENSE for license information.
 
-public import Logging
 public import PostgresNIO
 
 /// A scope a ``PostgresDatabase`` can build on a transaction's connection.
@@ -14,16 +13,17 @@ public import PostgresNIO
 /// struct PostgresPostsScope: PostgresScope, CreatePostUseCaseScope {
 ///     let postRepository: any PostRepository
 ///
-///     init(connection: PostgresConnection, logger: Logger) {
-///         self.postRepository = PostgresPostRepository(connection: connection, logger: logger)
+///     init(connection: PostgresConnection) {
+///         self.postRepository = PostgresPostRepository(connection: connection)
 ///     }
 /// }
 /// ```
+///
+/// Repositories pass the task-local `Logger.current` to PostgresNIO's `query` and `execute`.
 public protocol PostgresScope: Sendable {
     /// Builds the scope on the connection of the transaction that is about to run.
     ///
-    /// - Parameters:
-    ///   - connection: The transaction's connection. Valid only for the length of the transaction.
-    ///   - logger: The database's logger, to pass to every query.
-    init(connection: PostgresConnection, logger: Logger)
+    /// - Parameter connection: The transaction's connection. Valid only for the length of the
+    ///   transaction.
+    init(connection: PostgresConnection)
 }
