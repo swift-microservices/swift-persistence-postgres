@@ -194,6 +194,20 @@ struct PostgresDatabaseTests {
             #expect(records.messages.isEmpty == false)
         }
     }
+
+    @Test("A database built with a logger binds it for each transaction and hands it to a scope that takes one")
+    @available(*, deprecated, message: "Exercises the logger initializers kept for source compatibility.")
+    func explicitLoggerIsBoundForTheTransaction() async throws {
+        try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { client in
+            let records = LogRecords()
+            let explicit = Logger(label: "explicit") { _ in RecordingLogHandler(records: records) }
+            let database = PostgresDatabase<LoggerScope>(client: client, settings: ["application_name": "tests"], logger: explicit)
+
+            let scopeLogger = try await database.withTransaction { scope in scope.logger.label }
+            #expect(scopeLogger == "explicit")
+            #expect(records.messages.isEmpty == false)
+        }
+    }
 }
 
 private actor TransactionCaller {

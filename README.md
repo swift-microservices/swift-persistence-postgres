@@ -154,6 +154,11 @@ try await withLogger(logger) { logger in
 to PostgresNIO, so a `withLogger` scope bound where a request or task begins covers every query
 under it. The logger given to `withClient` is the pool's background logger.
 
+Code that passes a logger explicitly still compiles, with deprecation warnings:
+`PostgresDatabase(client:settings:logger:)` binds its logger as `Logger.current` while each
+transaction runs, and a scope that implements `init(connection:logger:)` is built with
+`Logger.current`.
+
 `withClient` starts the client in a task group and cancels it when the operation returns or
 throws, which suits a short program or migrations at startup. A long-running service instead runs
 its `PostgresClient` as a service (it is a ServiceLifecycle `Service`, so it can join your

@@ -76,6 +76,16 @@ struct ConnectionScope: PostgresScope {
     }
 }
 
+/// A scope written against the logger initializer, keeping the logger it is given.
+@available(*, deprecated, message: "Exercises the logger initializers kept for source compatibility.")
+struct LoggerScope: PostgresScope {
+    let logger: Logger
+
+    init(connection: PostgresConnection, logger: Logger) {
+        self.logger = logger
+    }
+}
+
 /// The messages a ``RecordingLogHandler`` received.
 final class LogRecords: Sendable {
     private let storage = Mutex<[String]>([])
