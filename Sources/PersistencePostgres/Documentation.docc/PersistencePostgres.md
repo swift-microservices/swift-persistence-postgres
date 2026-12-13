@@ -62,13 +62,8 @@ func create(title: String) async throws {
 }
 ```
 
-The logger given to ``PostgresNIO/PostgresClient/withClient(configuration:isolation:logger:operation:)``
-is the pool's background logger, for the life of the client.
-
-Code that passes a logger explicitly still compiles, with deprecation warnings.
-``PostgresDatabase/init(client:settings:logger:)`` binds its logger as `Logger.current` while each
-transaction runs, and a scope that implements ``PostgresScope/init(connection:logger:)`` is built
-with `Logger.current`. A scope implements exactly one of the two initializers.
+``PostgresNIO/PostgresClient/withClient(configuration:isolation:operation:)`` gives the pool
+`Logger.current` for its background work.
 
 ### Configuration
 
@@ -104,7 +99,7 @@ default.
 ### Clients
 
 - ``PostgresNIO/PostgresClient/Configuration/init(config:)``
-- ``PostgresNIO/PostgresClient/withClient(configuration:isolation:logger:operation:)``
+- ``PostgresNIO/PostgresClient/withClient(configuration:isolation:operation:)``
 
 ### Design
 

@@ -26,7 +26,7 @@ struct PostgresClientWithClientTests {
     func operationInheritsMainActorIsolation() async throws {
         let state = LocalState()
 
-        let result = try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { _ in
+        let result = try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { _ in
             MainActor.preconditionIsolated()
             state.calls += 1
             await Task.yield()
@@ -43,7 +43,7 @@ struct PostgresClientWithClientTests {
     @Test("Throwing stops the client and rethrows the operation's error")
     func throwingStopsTheClient() async {
         await #expect(throws: OperationFailure()) {
-            try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { _ in
+            try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { _ in
                 throw OperationFailure()
             }
         }
@@ -75,7 +75,7 @@ private actor ClientCaller {
     var calls: Int { state.calls }
 
     func run(logger: Logger) async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { _ in
+        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { _ in
             self.preconditionIsolated()
             state.calls += 1
             await Task.yield()
@@ -85,7 +85,7 @@ private actor ClientCaller {
     }
 
     func runUntilCancelled(logger: Logger, started: AsyncStream<Void>.Continuation) async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { _ in
+        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { _ in
             state.calls += 1
             started.yield(())
             try await Task.sleep(for: .seconds(60))

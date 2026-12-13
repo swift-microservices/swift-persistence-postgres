@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // See LICENSE for license information.
 
-public import Logging
+import Logging
 public import PostgresNIO
 
 extension PostgresClient {
@@ -14,21 +14,22 @@ extension PostgresClient {
     /// The operation preserves its actor isolation, so a closure formed by the caller can use
     /// the caller's actor-local state.
     ///
+    /// The client's background work logs to the task-local `Logger.current`, read as it starts.
+    ///
     /// For a client that outlives one operation, such as the one a long-running service builds
     /// its ``PostgresDatabase`` on, run the client as a service instead.
     ///
     /// ```swift
-    /// try await PostgresClient.withClient(configuration: configuration, logger: logger) { client in
+    /// try await PostgresClient.withClient(configuration: configuration) { client in
     ///     try await migrations.apply(client: client)
     /// }
     /// ```
     public static func withClient<T: Sendable>(
         configuration: PostgresClient.Configuration,
         isolation: isolated (any Actor)? = #isolation,
-        logger: Logger,
         operation: (PostgresClient) async throws -> T
     ) async throws -> T {
-        let client = PostgresClient(configuration: configuration, backgroundLogger: logger)
+        let client = PostgresClient(configuration: configuration, backgroundLogger: Logger.current)
 
         return try await withThrowingTaskGroup { group in
             group.addTask {

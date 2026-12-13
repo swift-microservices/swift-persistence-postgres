@@ -64,7 +64,7 @@ Add the package, and the libraries your repositories use alongside it, to your `
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/swift-microservices/swift-persistence-postgres.git", from: "1.1.0"),
+    .package(url: "https://github.com/swift-microservices/swift-persistence-postgres.git", from: "1.2.0"),
     .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.33.1"),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.15.0"),
 ],
@@ -121,7 +121,6 @@ struct PostgresPostsScope: PostgresScope {
     }
 }
 
-let logger = Logger(label: "posts")
 let configuration = PostgresClient.Configuration(
     host: "localhost",
     username: "posts_service",
@@ -131,8 +130,8 @@ let configuration = PostgresClient.Configuration(
 )
 
 // Queries log to the task-local `Logger.current`, bound here for everything below.
-try await withLogger(logger) { logger in
-    try await PostgresClient.withClient(configuration: configuration, logger: logger) { client in
+try await withLogger(Logger(label: "posts")) { _ in
+    try await PostgresClient.withClient(configuration: configuration) { client in
         // Constant settings apply to every transaction this database begins.
         let database = PostgresDatabase<PostgresPostsScope>(
             client: client,
@@ -150,14 +149,9 @@ try await withLogger(logger) { logger in
 ```
 
 `PostgresDatabase` logs each transaction and its settings queries to the task-local
-`Logger.current` of the task that calls `withTransaction`, and repositories pass the same logger
-to PostgresNIO, so a `withLogger` scope bound where a request or task begins covers every query
-under it. The logger given to `withClient` is the pool's background logger.
-
-Code that passes a logger explicitly still compiles, with deprecation warnings:
-`PostgresDatabase(client:settings:logger:)` binds its logger as `Logger.current` while each
-transaction runs, and a scope that implements `init(connection:logger:)` is built with
-`Logger.current`.
+`Logger.current` of the task that calls `withTransaction`. Repositories pass the same logger to
+PostgresNIO, so a `withLogger` scope bound where a request or task begins covers every query under
+it. `withClient` gives it to the pool for its background work.
 
 `withClient` starts the client in a task group and cancels it when the operation returns or
 throws, which suits a short program or migrations at startup. A long-running service instead runs
@@ -222,7 +216,7 @@ without swift-configuration, turn the default traits off:
 ```swift
 .package(
     url: "https://github.com/swift-microservices/swift-persistence-postgres.git",
-    from: "1.1.0",
+    from: "1.2.0",
     traits: []
 ),
 ```
