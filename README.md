@@ -64,7 +64,7 @@ Add the package, and the libraries your repositories use alongside it, to your `
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/swift-microservices/swift-persistence-postgres.git", from: "1.1.0"),
+    .package(url: "https://github.com/swift-microservices/swift-persistence-postgres.git", from: "1.2.0"),
     .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.33.1"),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.15.0"),
 ],
@@ -100,14 +100,13 @@ import PostgresNIO
 // Your repository, written with PostgresNIO on the connection it is given.
 struct PostRepository: Sendable {
     let connection: PostgresConnection
-    let logger: Logger
 
     func create(title: String) async throws {
-        try await connection.query("INSERT INTO posts (title) VALUES (\(title))", logger: logger)
+        try await connection.query("INSERT INTO posts (title) VALUES (\(title))", logger: Logger.current)
     }
 
     func titles() async throws -> [String] {
-        try await connection.query("SELECT title FROM posts ORDER BY title", logger: logger)
+        try await connection.query("SELECT title FROM posts ORDER BY title", logger: Logger.current)
             .decode(String.self)
             .reduce(into: [String]()) { $0.append($1) }
     }
@@ -117,12 +116,11 @@ struct PostRepository: Sendable {
 struct PostgresPostsScope: PostgresScope {
     let postRepository: PostRepository
 
-    init(connection: PostgresConnection, logger: Logger) {
-        self.postRepository = PostRepository(connection: connection, logger: logger)
+    init(connection: PostgresConnection) {
+        self.postRepository = PostRepository(connection: connection)
     }
 }
 
-let logger = Logger(label: "posts")
 let configuration = PostgresClient.Configuration(
     host: "localhost",
     username: "posts_service",
@@ -131,22 +129,29 @@ let configuration = PostgresClient.Configuration(
     tls: .disable
 )
 
-try await PostgresClient.withClient(configuration: configuration, logger: logger) { client in
-    // Constant settings apply to every transaction this database begins.
-    let database = PostgresDatabase<PostgresPostsScope>(
-        client: client,
-        settings: ["application_name": "posts"],
-        logger: logger
-    )
+// Queries log to the task-local `Logger.current`, bound here for everything below.
+try await withLogger(Logger(label: "posts")) { _ in
+    try await PostgresClient.withClient(configuration: configuration) { client in
+        // Constant settings apply to every transaction this database begins.
+        let database = PostgresDatabase<PostgresPostsScope>(
+            client: client,
+            settings: ["application_name": "posts"]
+        )
 
-    // One transaction: commits when the closure returns, rolls back if it throws.
-    let titles = try await database.withTransaction { scope in
-        try await scope.postRepository.create(title: "Hello, Postgres")
-        return try await scope.postRepository.titles()
+        // One transaction: commits when the closure returns, rolls back if it throws.
+        let titles = try await database.withTransaction { scope in
+            try await scope.postRepository.create(title: "Hello, Postgres")
+            return try await scope.postRepository.titles()
+        }
+        print(titles)
     }
-    print(titles)
 }
 ```
+
+`PostgresDatabase` logs each transaction and its settings queries to the task-local
+`Logger.current` of the task that calls `withTransaction`. Repositories pass the same logger to
+PostgresNIO, so a `withLogger` scope bound where a request or task begins covers every query under
+it. `withClient` gives it to the pool for its background work.
 
 `withClient` starts the client in a task group and cancels it when the operation returns or
 throws, which suits a short program or migrations at startup. A long-running service instead runs
@@ -211,7 +216,7 @@ without swift-configuration, turn the default traits off:
 ```swift
 .package(
     url: "https://github.com/swift-microservices/swift-persistence-postgres.git",
-    from: "1.1.0",
+    from: "1.2.0",
     traits: []
 ),
 ```

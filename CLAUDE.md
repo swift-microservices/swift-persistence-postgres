@@ -31,13 +31,16 @@ This package is the Postgres driver for swift-persistence. Read this before chan
 ## Swift
 
 - Swift 6.3, strict concurrency, `Sendable` everywhere it is meaningful.
-- Logger is the last parameter of every initializer and has no default.
+- There is one logger: the task-local `Logger.current`, read as each unit of work begins. No API
+  takes one.
 - Tests use Swift Testing and run against a real Postgres; `scripts/test.sh` starts one. The
   database suite fails, rather than skips, when `POSTGRES_HOST` is unset. Every behaviour the
   database promises has a test: caller isolation from an actor and from `@MainActor` across a
   query, commit on return, rollback and unwrapped rethrow on throw, rollback and cleared settings
   on cancellation, settings visible inside and gone after commit and rollback, constant and
-  context settings merged with context winning, scope built on the transaction's connection.
+  context settings merged with context winning, scope built on the transaction's connection, the
+  caller's logger used by each transaction, and a setting the server refuses thrown before the work
+  runs.
 - `withClient` is proven without a server: caller isolation, a thrown error stopping the client
   and reaching the caller, and cancellation stopping the client.
 - `init(config:)` is proven without a server, from an `InMemoryProvider`: every key read, a reader

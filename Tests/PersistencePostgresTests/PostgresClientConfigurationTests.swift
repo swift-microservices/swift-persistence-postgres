@@ -11,7 +11,6 @@ import PostgresNIO
 import Testing
 
 /// Building a configuration reads keys and opens no connection, so these run without a Postgres.
-@Suite
 struct PostgresClientConfigurationTests {
     /// The required keys, unscoped.
     static let required: [AbsoluteConfigKey: ConfigValue] = [
@@ -106,15 +105,6 @@ struct PostgresClientConfigurationTests {
         #expect(TLSChoice(migrator.tls)?.mode == "disable")
     }
 
-    @Test("tls.mode disable connects without TLS")
-    func tlsDisabled() throws {
-        let configuration = try Self.configuration(["tls.mode": "disable"])
-
-        let tls = try #require(TLSChoice(configuration.tls))
-        #expect(tls.mode == "disable")
-        #expect(tls.configuration == nil)
-    }
-
     @Test("tls.trustRootsPath replaces the system's trust roots and keeps full verification")
     func trustRootsPath() throws {
         let configuration = try Self.configuration(["tls.trustRootsPath": "/etc/ssl/postgres-ca.pem"])
@@ -145,8 +135,8 @@ struct PostgresClientConfigurationTests {
         }
     }
 
-    @Test("With tls.mode disable, the other tls keys are ignored")
-    func tlsKeysIgnoredWhenDisabled() throws {
+    @Test("tls.mode disable connects without TLS and reads no other tls key")
+    func tlsDisabled() throws {
         let configuration = try Self.configuration([
             "tls.mode": "disable",
             "tls.trustRootsPath": "/nonexistent/ca.pem",

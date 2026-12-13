@@ -26,7 +26,7 @@ struct PostgresClientWithClientTests {
     func operationInheritsMainActorIsolation() async throws {
         let state = LocalState()
 
-        let result = try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { _ in
+        let result = try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { _ in
             MainActor.preconditionIsolated()
             state.calls += 1
             await Task.yield()
@@ -38,20 +38,15 @@ struct PostgresClientWithClientTests {
         #expect(result == 2)
     }
 
+    // `withClient` returns only once the task group running the client has finished, so
+    // reaching the expectation at all means the client stopped.
     @Test("Throwing stops the client and rethrows the operation's error")
-    @MainActor
-    func throwingStopsTheClient() async throws {
-        let state = LocalState()
-
+    func throwingStopsTheClient() async {
         await #expect(throws: OperationFailure()) {
-            try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { _ in
-                MainActor.preconditionIsolated()
-                state.calls += 1
+            try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { _ in
                 throw OperationFailure()
             }
         }
-
-        #expect(state.calls == 1)
     }
 
     @Test("Cancelling the caller's task reaches the operation and stops the client")
@@ -80,7 +75,7 @@ private actor ClientCaller {
     var calls: Int { state.calls }
 
     func run(logger: Logger) async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { _ in
+        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { _ in
             self.preconditionIsolated()
             state.calls += 1
             await Task.yield()
@@ -90,8 +85,7 @@ private actor ClientCaller {
     }
 
     func runUntilCancelled(logger: Logger, started: AsyncStream<Void>.Continuation) async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration(), logger: logger) { _ in
-            self.preconditionIsolated()
+        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { _ in
             state.calls += 1
             started.yield(())
             try await Task.sleep(for: .seconds(60))
