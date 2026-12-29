@@ -4,14 +4,8 @@ This package is the Postgres driver for swift-persistence. Read this before chan
 
 ## What this package is
 
-- One product, `PersistencePostgres`: `PostgresDatabase`, `PostgresScope`, `PostgresSettings`,
-  `PostgresClient.withClient` for a client that lives as long as one operation, and, behind the
-  `Configuration` trait, `PostgresClient.Configuration.init(config:)`.
-- It depends on swift-persistence by tag, PostgresNIO, and swift-log, and, only when the
-  `Configuration` trait is enabled (the default), on swift-configuration with its own traits off
-  (`traits: []`) and on swift-nio-ssl, whose `NIOSSL` that code imports. Nothing else.
-- `Configuration` is a package trait, enabled by default. Code that uses swift-configuration is
-  wrapped in `#if Configuration`, and the package builds and tests with `--disable-default-traits`.
+- One product, `PersistencePostgres`: `PostgresDatabase`, `PostgresScope`, and `PostgresSettings`.
+- It depends on swift-persistence by tag, PostgresNIO, and swift-log. Nothing else.
 - Every unit of work is a transaction. Settings are applied with `set_config(name, value, true)`
   and are therefore transaction-local.
 
@@ -23,9 +17,9 @@ This package is the Postgres driver for swift-persistence. Read this before chan
 - Query, row, or connection abstractions. PostgresNIO's types are that layer.
 - Knowledge of what a caller is. A `PostgresDatabase` applies the settings it was built with; the
   application builds one with a call's settings.
-- Migrations, pool sizing and timeouts. Those are the composition root's. `init(config:)` reads only
-  the connection keys (host, port, database, user, password, TLS) from a reader the caller has
-  already scoped; it never scopes the reader itself.
+- Extensions on PostgresNIO's types, such as helpers that build, configure or run a
+  `PostgresClient`. The application owns its client; this package takes one.
+- Migrations, pool sizing and timeouts. Those are the composition root's.
 
 ## Swift
 
@@ -39,14 +33,6 @@ This package is the Postgres driver for swift-persistence. Read this before chan
   on cancellation, settings visible inside and gone after commit and rollback, scope built on the
   transaction's connection, the caller's logger used by each transaction, and a setting the server
   refuses thrown before the work runs.
-- `withClient` is proven without a server: caller isolation, a thrown error stopping the client
-  and reaching the caller, and cancellation stopping the client.
-- `init(config:)` is proven without a server, from an `InMemoryProvider`: every key read, a reader
-  scoped per role, TLS required with full verification by default, `disable` ignoring the other
-  `tls` keys, trust roots from a file, a client certificate pair, and a missing required key, an
-  out-of-range port, an unknown `tls.mode`, half a client certificate pair, and an unreadable client
-  certificate each failing with an error that names the key. These tests are wrapped in
-  `#if Configuration`.
 - Doc comments on every public declaration; the DocC catalog is the long-form explanation.
 - Use the checked-in `.swift-format`, copied exactly from apple/swift-temporal-sdk at
   `508797b5468dbc532f77c317bf9df0cb3231f5c1`: four-space indentation, 150-column lines,
@@ -67,8 +53,7 @@ This package is the Postgres driver for swift-persistence. Read this before chan
 
 ## CI
 
-The standard library CI from the swift-microservices-architect skill
-([A library's CI workflows](https://github.com/swift-microservices/swift-microservices-architect-skill/blob/main/skills/swift-microservices-architect/references/delivery.md#a-librarys-ci-workflows)).
+The standard library CI from [ci](https://github.com/swift-microservices/ci#a-library).
 Exceptions:
 
 - `postgres_image: postgres:18-alpine` runs the tests in the ci repository's `tests.yml` beside a

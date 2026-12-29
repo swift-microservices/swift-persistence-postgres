@@ -52,8 +52,12 @@ public struct PostgresDatabase<Scope: PostgresScope>: Database {
     ///
     /// The logger is the task-local `Logger.current`, read as the transaction begins.
     ///
-    /// `PostgresTransactionError` is unwrapped to the error that caused the rollback, so a use
-    /// case catches the error its repository threw rather than a wrapper around it.
+    /// - Parameter operation: The unit of work. Receives the scope built on the transaction's
+    ///   connection.
+    /// - Returns: The value `operation` returned, once the transaction has committed.
+    /// - Throws: The error `operation` threw, once the transaction has rolled back. Otherwise the
+    ///   server's error when the transaction cannot begin, a setting is refused, or the commit
+    ///   fails.
     public func withTransaction<T: Sendable>(
         _ operation: (Scope) async throws -> T
     ) async throws -> T {

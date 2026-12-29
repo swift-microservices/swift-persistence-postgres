@@ -67,7 +67,7 @@ value over the pool.
 struct CallerPostgresDatabase<Scope: PostgresScope>: Database {
     let client: PostgresClient
 
-    func withTransaction<T: Sendable>(
+    nonisolated(nonsending) func withTransaction<T: Sendable>(
         _ operation: (Scope) async throws -> T
     ) async throws -> T {
         var settings: PostgresSettings = [:]
@@ -80,9 +80,8 @@ struct CallerPostgresDatabase<Scope: PostgresScope>: Database {
 }
 ```
 
-That type is the only code that knows what a caller means to Postgres. Compile it with the
-`NonisolatedNonsendingByDefault` upcoming feature, as this package is, so that the wrapper keeps
-the caller's actor isolation as ``PostgresDatabase/withTransaction(_:)`` does.
+That type is the only code that knows what a caller means to Postgres. Its `withTransaction`
+runs on the caller's actor, as ``PostgresDatabase/withTransaction(_:)`` does.
 
 ### No tenant means no setting
 

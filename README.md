@@ -11,8 +11,6 @@ per-transaction settings so that Postgres row-level security can isolate one cal
 
 - 🚀 One type, `PostgresDatabase`, turns a connection pool into a swift-persistence `Database`
 - 🔒 Per-transaction settings for row-level security, so each call's transactions carry its caller
-- ⚙️ Client configuration read from [swift-configuration](https://github.com/apple/swift-configuration),
-  one scoped reader per database role, behind a default trait
 - 📦 Built on [PostgresNIO](https://github.com/vapor/postgres-nio) 1.33.1, with no query layer
   of its own
 - 🔧 Swift 6.3, macOS 15 or Linux, tested against PostgreSQL 18
@@ -43,10 +41,6 @@ the driver's types are that layer.
   local to the transaction and a pooled connection never carries one caller into the next
 - 🧵 **Actor isolation**: The transaction closure keeps the caller's actor isolation, including
   across suspension, so an actor can use its own state inside it
-- ⏱️ **Clients for one operation**: `PostgresClient.withClient` runs a client for exactly as long
-  as one operation, such as applying migrations at startup
-- ⚙️ **Configuration**: `PostgresClient.Configuration(config:)` reads host, port, database, user,
-  password, and TLS from a swift-configuration reader, with TLS required by default
 
 ## 🏁 Getting Started
 
@@ -128,14 +122,22 @@ let configuration = PostgresClient.Configuration(
     tls: .disable
 )
 
+let logger = Logger(label: "posts")
+let client = PostgresClient(configuration: configuration, backgroundLogger: logger)
+
+// The settings apply to every transaction this database begins.
+let database = PostgresDatabase<PostgresPostsScope>(
+    client: client,
+    settings: ["application_name": "posts"]
+)
+
 // Queries log to the task-local `Logger.current`, bound here for everything below.
-try await withLogger(Logger(label: "posts")) { _ in
-    try await PostgresClient.withClient(configuration: configuration) { client in
-        // The settings apply to every transaction this database begins.
-        let database = PostgresDatabase<PostgresPostsScope>(
-            client: client,
-            settings: ["application_name": "posts"]
-        )
+try await withLogger(logger) { _ in
+    try await withThrowingTaskGroup { group in
+        // The client serves its pool until its task is cancelled.
+        group.addTask {
+            await client.run()
+        }
 
         // One transaction: commits when the closure returns, rolls back if it throws.
         let titles = try await database.withTransaction { scope in
@@ -143,6 +145,8 @@ try await withLogger(Logger(label: "posts")) { _ in
             return try await scope.postRepository.titles()
         }
         print(titles)
+
+        group.cancelAll()
     }
 }
 ```
@@ -150,75 +154,15 @@ try await withLogger(Logger(label: "posts")) { _ in
 `PostgresDatabase` logs each transaction and its settings queries to the task-local
 `Logger.current` of the task that calls `withTransaction`. Repositories pass the same logger to
 PostgresNIO, so a `withLogger` scope bound where a request or task begins covers every query under
-it. `withClient` gives it to the pool for its background work.
+it.
 
-`withClient` starts the client in a task group and cancels it when the operation returns or
-throws, which suits a short program or migrations at startup. A long-running service instead runs
-its `PostgresClient` as a service (it is a ServiceLifecycle `Service`, so it can join your
-`ServiceGroup`) and builds the database on it once.
+A long-running service runs its `PostgresClient` as a service (it is a ServiceLifecycle `Service`,
+so it can join your `ServiceGroup`) and builds the database on it once.
 
 Finish all work using the scope before the closure returns or throws. The scope and its
 repositories are bound to the transaction: don't retain them, or use them from tasks that outlive
 the closure. While the closure is suspended, other work on the caller's actor may run, and a
 rollback does not undo changes the closure made to in-memory state.
-
-#### Reading the client configuration from swift-configuration
-
-`PostgresClient.Configuration(config:)` reads one pool's connection from a swift-configuration
-`ConfigReader`. It reads its keys from the reader it is given, so scope the reader once per database
-role and each pool gets its own credentials from the same source:
-
-```swift
-import Configuration
-import PersistencePostgres
-import PostgresNIO
-
-let config = ConfigReader(provider: EnvironmentVariablesProvider())
-
-// POSTGRES_APP_HOST, POSTGRES_APP_USER, POSTGRES_APP_PASSWORD, POSTGRES_APP_TLS_MODE, ...
-let appConfiguration = try PostgresClient.Configuration(config: config.scoped(to: "postgres.app"))
-// POSTGRES_MIGRATOR_HOST, POSTGRES_MIGRATOR_USER, POSTGRES_MIGRATOR_PASSWORD, POSTGRES_MIGRATOR_TLS_MODE, ...
-let migratorConfiguration = try PostgresClient.Configuration(config: config.scoped(to: "postgres.migrator"))
-```
-
-| Key | Type | Required | Default |
-| --- | --- | --- | --- |
-| `host` | string | yes | |
-| `port` | int, 1–65535 | no | `5432` |
-| `database` | string | yes | |
-| `user` | string | yes | |
-| `password` | string, secret | yes | |
-| `tls.mode` | `require` or `disable` | no | `require` |
-| `tls.trustRootsPath` | string, path to a PEM file | no | the system's trust roots |
-| `tls.certificatePath` | string, path to a PEM file | with `tls.privateKeyPath` | no client certificate |
-| `tls.privateKeyPath` | string, path to a PEM file, secret | with `tls.certificatePath` | no client certificate |
-
-With `tls.mode` `require`, the client connects only over TLS and verifies the server's certificate
-chain and that the certificate names `host`. `tls.trustRootsPath` replaces the system's trust roots
-with the certificate authorities in that file, such as your cloud provider's CA bundle; the
-verification stays on either way. `tls.certificatePath` and `tls.privateKeyPath` give the client a
-certificate, for a server that authenticates roles by certificate; set both or neither. They are
-read once, when the configuration is created: to rotate a client certificate without a restart,
-build your own `TLSConfiguration` (for example with NIOCertificateReloading) and pass it to
-PostgresNIO directly. Set `tls.mode` to `disable` only where the network to the server is private;
-the other `tls` keys are then ignored.
-
-A missing required key, a port out of range, an unknown `tls.mode`, half a client certificate pair,
-or a client certificate or key that cannot be read throws an error that names the key. Pool size
-and timeouts keep PostgresNIO's defaults; set them on the returned configuration's `options`.
-
-The target that calls it also depends on swift-configuration's `Configuration` product
-([swift-configuration](https://github.com/apple/swift-configuration) `from: "1.6.0"`). The
-initializer is behind this package's `Configuration` trait, which is on by default. To build
-without swift-configuration, turn the default traits off:
-
-```swift
-.package(
-    url: "https://github.com/swift-microservices/swift-persistence-postgres.git",
-    from: "2.0.0",
-    traits: []
-),
-```
 
 #### Row-level security with a per-transaction setting
 
@@ -244,7 +188,7 @@ enum Caller {
 struct CallerPostgresDatabase<Scope: PostgresScope>: Database {
     let client: PostgresClient
 
-    func withTransaction<T: Sendable>(
+    nonisolated(nonsending) func withTransaction<T: Sendable>(
         _ operation: (Scope) async throws -> T
     ) async throws -> T {
         var settings: PostgresSettings = [:]
@@ -341,8 +285,7 @@ tests can hand the use case a database whose scope holds in-memory repositories.
 - Release notes: [GitHub Releases](https://github.com/swift-microservices/swift-persistence-postgres/releases)
 - Swift versions: CI tests Swift 6.3 and 6.4 on Linux (x86_64 and aarch64, plus the static Linux
   SDK), along with nightly toolchains, against PostgreSQL 18.
-- Dependencies: PostgresNIO 1.33.1, swift-persistence 1.0, swift-log 1.15, and, with the default
-  `Configuration` trait, swift-configuration 1.6 and swift-nio-ssl 2.25.
+- Dependencies: PostgresNIO 1.33.1, swift-persistence 1.0, and swift-log 1.15.
 
 ## 🛠️ Support
 
@@ -362,7 +305,6 @@ PostgreSQL 18 if installed and otherwise a `postgres:18` container through `dock
 
 ```sh
 scripts/test.sh                                                      # starts an ephemeral Postgres, runs swift test, stops it
-scripts/test.sh --disable-default-traits                             # the same, without the Configuration trait
 swift-format lint --strict --recursive Package.swift Sources Tests  # what the soundness check runs
 ```
 

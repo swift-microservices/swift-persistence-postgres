@@ -46,6 +46,8 @@ public struct PostgresSettings: Sendable, Hashable, ExpressibleByDictionaryLiter
     }
 
     /// The parameters in name order, which is the order they are applied in.
+    ///
+    /// - Complexity: O(*n* log *n*), where *n* is the number of parameters.
     public var sorted: [(name: String, value: String)] {
         values.sorted { $0.key < $1.key }.map { (name: $0.key, value: $0.value) }
     }

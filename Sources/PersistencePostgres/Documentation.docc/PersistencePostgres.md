@@ -65,27 +65,6 @@ func create(title: String) async throws {
 }
 ```
 
-``PostgresNIO/PostgresClient/withClient(configuration:isolation:operation:)`` gives the pool
-`Logger.current` for its background work.
-
-### Configuration
-
-With the `Configuration` package trait, on by default, a client configuration is read from a
-swift-configuration `ConfigReader`. Each pool reads the same keys from its own scope, so one source
-can configure a pool per database role:
-
-```swift
-let config = ConfigReader(provider: EnvironmentVariablesProvider())
-let app = try PostgresClient.Configuration(config: config.scoped(to: "postgres.app"))
-let migrator = try PostgresClient.Configuration(config: config.scoped(to: "postgres.migrator"))
-```
-
-The keys are `host`, `port`, `database`, `user`, `password`, `tls.mode`, `tls.trustRootsPath`,
-`tls.certificatePath`, and `tls.privateKeyPath`. TLS is required, with full certificate and host
-name verification, unless `tls.mode` is `disable`.
-``PostgresNIO/PostgresClient/Configuration/init(config:)`` documents each key, its type, and its
-default.
-
 ## Topics
 
 ### The database
@@ -96,11 +75,6 @@ default.
 ### Settings
 
 - ``PostgresSettings``
-
-### Clients
-
-- ``PostgresNIO/PostgresClient/Configuration/init(config:)``
-- ``PostgresNIO/PostgresClient/withClient(configuration:isolation:operation:)``
 
 ### Design
 
