@@ -171,7 +171,7 @@ Settings that differ from call to call, such as who is calling, are bound for th
 under that task, beneath the settings it was built with: where both name a parameter, the
 database's own value wins. A `Database` layer of the application binds them around the database
 beneath it. Each call lays its settings over the ones already bound, so layers stack, each adding
-its own:
+its own; `withPostgresSettings(_:)` binds its settings in place of the ones already bound instead:
 
 ```swift
 import Foundation

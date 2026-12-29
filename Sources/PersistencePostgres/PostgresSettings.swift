@@ -15,13 +15,14 @@
 /// ```
 ///
 /// A database applies the settings it was built with and the settings bound for the task, which
-/// ``withPostgresSettings(merging:_:)`` binds and ``current`` reads. Where both name a parameter,
-/// the database's own value wins.
+/// ``withPostgresSettings(_:_:)`` and ``withPostgresSettings(merging:_:)`` bind and ``current``
+/// reads. Where both name a parameter, the database's own value wins.
 public struct PostgresSettings: Sendable, Hashable, ExpressibleByDictionaryLiteral {
     /// The settings bound for the current task, which a ``PostgresDatabase`` applies to every
     /// transaction it begins under that task.
     ///
-    /// Empty until ``withPostgresSettings(merging:_:)`` binds some.
+    /// Empty until ``withPostgresSettings(_:_:)`` or ``withPostgresSettings(merging:_:)`` binds
+    /// some.
     public static var current: PostgresSettings {
         bound
     }
@@ -50,6 +51,34 @@ public struct PostgresSettings: Sendable, Hashable, ExpressibleByDictionaryLiter
     public subscript(name: String) -> String? {
         get { values[name] }
         set { values[name] = newValue }
+    }
+}
+
+/// Runs `operation` with `settings` bound for the task, in place of the settings already bound.
+///
+/// Inside the operation ``PostgresSettings/current`` is `settings`, whatever was bound around it;
+/// the settings bound around it return when the operation ends. To add to them instead, use
+/// ``withPostgresSettings(merging:_:)``.
+///
+/// ```swift
+/// try await withPostgresSettings(["app.caller_user_id": callerId]) {
+///     try await database.withTransaction(operation)
+/// }
+/// ```
+///
+/// The operation preserves the caller's actor isolation, including across suspension.
+///
+/// - Parameters:
+///   - settings: The settings to bind.
+///   - operation: The work to run with them bound.
+/// - Returns: The value `operation` returned.
+/// - Throws: The error `operation` threw.
+public func withPostgresSettings<Result>(
+    _ settings: PostgresSettings,
+    _ operation: () async throws -> Result
+) async throws -> Result {
+    try await PostgresSettings.$bound.withValue(settings) {
+        try await operation()
     }
 }
 
@@ -82,7 +111,5 @@ public func withPostgresSettings<Result>(
 ) async throws -> Result {
     let merged = PostgresSettings.current.values.merging(settings.values) { _, new in new }
 
-    return try await PostgresSettings.$bound.withValue(PostgresSettings(merged)) {
-        try await operation()
-    }
+    return try await withPostgresSettings(PostgresSettings(merged), operation)
 }

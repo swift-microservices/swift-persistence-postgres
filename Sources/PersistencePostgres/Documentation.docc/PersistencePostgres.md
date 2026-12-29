@@ -48,6 +48,7 @@ return try await withPostgresSettings(merging: ["app.caller_user_id": callerId])
 }
 ```
 
+``withPostgresSettings(_:_:)`` binds its settings in place of the ones already bound.
 <doc:RowLevelSecurity> shows the whole layer.
 
 ### Logging
@@ -74,6 +75,7 @@ func create(title: String) async throws {
 ### Settings
 
 - ``PostgresSettings``
+- ``withPostgresSettings(_:_:)``
 - ``withPostgresSettings(merging:_:)``
 
 ### Design

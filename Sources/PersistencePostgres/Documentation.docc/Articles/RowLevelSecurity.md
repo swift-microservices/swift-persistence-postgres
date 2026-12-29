@@ -87,7 +87,8 @@ let database = CallerDatabase(
 
 That layer is the only code that knows what a caller means to Postgres. It runs on the caller's
 actor, as ``PostgresDatabase/withTransaction(_:)`` does, and layers stack: each adds what it knows
-and passes the rest along.
+and passes the rest along. A layer that must run the database beneath it with none of the settings
+bound above it uses ``withPostgresSettings(_:_:)``, which binds its settings in their place.
 
 Bind what describes the call. A setting that belongs to one database, such as its `role` or
 `application_name`, is given to that database when it is built, where it wins over a bound setting

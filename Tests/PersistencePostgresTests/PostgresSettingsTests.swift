@@ -24,6 +24,19 @@ struct PostgresSettingsTests {
         #expect(PostgresSettings.current == PostgresSettings())
     }
 
+    @Test("A scope bound without merging holds only its own settings, and the outer ones return when it ends")
+    func scopeReplacesBoundSettings() async throws {
+        let outer: PostgresSettings = ["app.caller_user_id": "user-1", "app.tenant": "first"]
+        let inner: PostgresSettings = ["statement_timeout": "5s"]
+
+        try await withPostgresSettings(merging: outer) {
+            try await withPostgresSettings(inner) {
+                #expect(PostgresSettings.current == inner)
+            }
+            #expect(PostgresSettings.current == outer)
+        }
+    }
+
     @Test("The operation preserves MainActor isolation across suspension")
     @MainActor
     func operationInheritsMainActorIsolation() async throws {
