@@ -5,7 +5,7 @@ The Postgres driver for `Persistence`: transactions over a `PostgresClient`, wit
 ## Overview
 
 ``PostgresDatabase`` is a `Database` over a PostgresNIO connection pool. Each unit of work
-borrows a connection, begins a transaction, applies the database's ``PostgresSettings``,
+borrows a connection, begins a transaction, applies the transaction's ``PostgresSettings``,
 builds the application's ``PostgresScope`` on that connection, and hands it to the work.
 
 The transaction closure preserves the caller's actor isolation, including across suspension,
@@ -48,8 +48,8 @@ return try await withPostgresSettings(merging: ["app.caller_user_id": callerId])
 }
 ```
 
-``withPostgresSettings(_:_:)`` binds its settings in place of the ones already bound.
-<doc:RowLevelSecurity> shows the whole layer.
+<doc:RowLevelSecurity> shows the whole layer. ``withPostgresSettings(_:_:)`` binds its settings
+in place of the ones already bound, for work that must run with none of them.
 
 ### Logging
 

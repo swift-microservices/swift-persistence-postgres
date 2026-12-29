@@ -27,7 +27,7 @@ per-transaction settings so that Postgres row-level security can isolate one cal
 swift-persistence describes the transaction boundary of an application: a use case asks a
 `Database` for a transaction and receives a scope holding the repositories it may touch. This
 package is that database for Postgres. Each unit of work borrows a connection from the pool,
-begins a transaction, applies the database's settings, builds your scope on that connection, and
+begins a transaction, applies the transaction's settings, builds your scope on that connection, and
 hands it to the work. Returning commits; throwing rolls back and rethrows the same error, unwrapped
 from PostgresNIO's transaction error, so a use case catches the error its repository threw.
 
@@ -171,7 +171,7 @@ Settings that differ from call to call, such as who is calling, are bound for th
 under that task, beneath the settings it was built with: where both name a parameter, the
 database's own value wins. A `Database` layer of the application binds them around the database
 beneath it. Each call lays its settings over the ones already bound, so layers stack, each adding
-its own; `withPostgresSettings(_:)` binds its settings in place of the ones already bound instead:
+its own:
 
 ```swift
 import Foundation
@@ -211,6 +211,9 @@ let titles = try await Caller.$id.withValue(callerId) {
     }
 }
 ```
+
+`withPostgresSettings(_:)` binds its settings in place of the ones already bound, for work that
+must run with none of them.
 
 A row-level security policy on a `posts` table with an `author_id` column reads the caller back,
 for reads and for writes:

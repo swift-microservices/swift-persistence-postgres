@@ -8,7 +8,7 @@ public import PostgresNIO
 
 /// A `Database` over a `PostgresClient` connection pool.
 ///
-/// Each unit of work borrows a connection, begins a transaction, applies its
+/// Each unit of work borrows a connection, begins a transaction, applies the transaction's
 /// ``PostgresSettings``, builds the `Scope` on that connection, and hands it to the work.
 /// Returning commits; throwing rolls back and rethrows the same error.
 ///
@@ -22,9 +22,9 @@ public import PostgresNIO
 /// )
 /// ```
 ///
-/// A transaction's settings are the ones bound in the task's ``PostgresSettings/current`` and
-/// the ones the database was built with. Where both name a parameter, the database's own value
-/// wins.
+/// A transaction's settings are the ones bound for the task, which ``PostgresSettings/current``
+/// reads, and the ones the database was built with. Where both name a parameter, the database's
+/// own value wins.
 public struct PostgresDatabase<Scope: PostgresScope>: Database {
     private let client: PostgresClient
     private let settings: PostgresSettings
