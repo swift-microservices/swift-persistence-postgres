@@ -4,7 +4,8 @@ This package is the Postgres driver for swift-persistence. Read this before chan
 
 ## What this package is
 
-- One product, `PersistencePostgres`: `PostgresDatabase`, `PostgresScope`, and `PostgresSettings`.
+- One product, `PersistencePostgres`: `PostgresDatabase`, `PostgresScope`, and `PostgresSettings`
+  with its task-local `current`.
 - It depends on swift-persistence by tag, PostgresNIO, and swift-log. Nothing else.
 - Every unit of work is a transaction. Settings are applied with `set_config(name, value, true)`
   and are therefore transaction-local.
@@ -15,8 +16,9 @@ This package is the Postgres driver for swift-persistence. Read this before chan
   transaction-local by design; a session-scoped caller on a pooled connection would leak to the
   next borrower.
 - Query, row, or connection abstractions. PostgresNIO's types are that layer.
-- Knowledge of what a caller is. A `PostgresDatabase` applies the settings it was built with; the
-  application builds one with a call's settings.
+- Knowledge of what a caller is. A `PostgresDatabase` applies the settings bound in the task-local
+  `PostgresSettings.current` beneath the ones it was built with; a `Database` layer of the
+  application binds a call's settings.
 - Extensions on PostgresNIO's types, such as helpers that build, configure or run a
   `PostgresClient`. The application owns its client; this package takes one.
 - Migrations, pool sizing and timeouts. Those are the composition root's.
@@ -30,9 +32,10 @@ This package is the Postgres driver for swift-persistence. Read this before chan
   database suite fails, rather than skips, when `POSTGRES_HOST` is unset. Every behaviour the
   database promises has a test: caller isolation from an actor and from `@MainActor` across a
   query, commit on return, rollback and unwrapped rethrow on throw, rollback and cleared settings
-  on cancellation, settings visible inside and gone after commit and rollback, scope built on the
-  transaction's connection, the caller's logger used by each transaction, and a setting the server
-  refuses thrown before the work runs.
+  on cancellation, settings visible inside and gone after commit and rollback, the task's
+  settings applied beneath the database's own, scope built on the transaction's connection, the
+  caller's logger used by each transaction, and a setting the server refuses thrown before the
+  work runs.
 - Doc comments on every public declaration; the DocC catalog is the long-form explanation.
 - Use the checked-in `.swift-format`, copied exactly from apple/swift-temporal-sdk at
   `508797b5468dbc532f77c317bf9df0cb3231f5c1`: four-space indentation, 150-column lines,

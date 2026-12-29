@@ -151,6 +151,35 @@ struct PostgresDatabaseTests {
         }
     }
 
+    @Test("The task's settings and the database's own both apply inside the transaction; the database's own win on the same name")
+    func taskAndDatabaseSettingsApply() async throws {
+        try await TestDatabase.withClient { client in
+            let database = PostgresDatabase<ConnectionScope>(
+                client: client,
+                settings: ["app.caller_role": "service", "application_name": "tests"]
+            )
+
+            let taskSettings: PostgresSettings = ["app.caller_role": "user", "app.caller_user_id": "user-1"]
+            let bound = try await PostgresSettings.$current.withValue(taskSettings) {
+                try await database.withTransaction { scope in
+                    (
+                        role: try await scope.setting("app.caller_role"),
+                        user: try await scope.setting("app.caller_user_id"),
+                        application: try await scope.setting("application_name")
+                    )
+                }
+            }
+            #expect(bound.role == "service", "The database's own setting wins over the task's of the same name.")
+            #expect(bound.user == "user-1", "A setting only the task names applies.")
+            #expect(bound.application == "tests", "A setting only the database names applies.")
+
+            let unbound = try await database.withTransaction { scope in
+                try await scope.setting("app.caller_user_id")
+            }
+            #expect(unbound == nil, "The task's settings end with their scope.")
+        }
+    }
+
     @Test("Each transaction logs to the logger bound where it begins, not where the database was built")
     func transactionLogsToTaskLocalLogger() async throws {
         try await TestDatabase.withClient { client in

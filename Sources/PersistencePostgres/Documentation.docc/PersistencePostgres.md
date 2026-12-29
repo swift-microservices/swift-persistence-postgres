@@ -38,18 +38,19 @@ let database = PostgresDatabase<PostgresPostsScope>(
 )
 ```
 
-A database applies the settings it was built with. Settings that differ from one call to the
-next, such as who is calling, go to a database built for that call, which costs nothing: it is a
-value over the pool.
+Settings that differ from one call to the next, such as who is calling, are bound in the
+task-local ``PostgresSettings/current`` by a `Database` layer of the application. The database
+applies them beneath its own: where both name a parameter, the database's own value wins.
 
 ```swift
-let callerDatabase = PostgresDatabase<PostgresPostsScope>(
-    client: client,
-    settings: ["app.caller_user_id": caller.id.uuidString.lowercased()]
-)
+var settings = PostgresSettings.current
+settings["app.caller_user_id"] = caller.id.uuidString.lowercased()
+return try await PostgresSettings.$current.withValue(settings) {
+    try await database.withTransaction(operation)
+}
 ```
 
-<doc:RowLevelSecurity> shows the `Database` an application wraps this in.
+<doc:RowLevelSecurity> shows the whole layer.
 
 ### Logging
 

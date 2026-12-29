@@ -166,41 +166,42 @@ rollback does not undo changes the closure made to in-memory state.
 
 #### Row-level security with a per-transaction setting
 
-A `PostgresDatabase` applies the settings it was built with. It is a value over the pool, and
-building one opens no connection, so settings that differ from call to call, such as who is
-calling, go to a database built as that call's transaction begins. Use cases hold one `Database`
-built at startup, so the application wraps that step in a `Database` of its own, which reads the
-caller from wherever the application carries it, such as a task-local its authentication middleware
-binds:
+Settings that differ from call to call, such as who is calling, are bound in the task-local
+`PostgresSettings.current`. A `PostgresDatabase` applies them to every transaction it begins under
+that task, beneath the settings it was built with: where both name a parameter, the database's own
+value wins. A `Database` layer of the application binds them. It adds what it knows to the settings
+already bound and runs the database beneath it, so layers stack, each adding its own:
 
 ```swift
 import Foundation
 import Persistence
 import PersistencePostgres
-import PostgresNIO
 
 enum Caller {
     /// The authenticated user's ID, bound where the caller becomes known.
     @TaskLocal static var id: UUID?
 }
 
-/// A database that scopes each transaction to the caller the task carries.
-struct CallerPostgresDatabase<Scope: PostgresScope>: Database {
-    let client: PostgresClient
+/// A database layer that scopes each transaction beneath it to the caller the task carries.
+struct CallerDatabase<Scope: Sendable>: Database {
+    let database: any Database<Scope>
 
     nonisolated(nonsending) func withTransaction<T: Sendable>(
         _ operation: (Scope) async throws -> T
     ) async throws -> T {
-        var settings: PostgresSettings = [:]
+        var settings = PostgresSettings.current
         if let callerId = Caller.id {
             settings["app.caller_user_id"] = callerId.uuidString.lowercased()
         }
-        let database = PostgresDatabase<Scope>(client: client, settings: settings)
-        return try await database.withTransaction(operation)
+        return try await PostgresSettings.$current.withValue(settings) {
+            try await database.withTransaction(operation)
+        }
     }
 }
 
-let database = CallerPostgresDatabase<PostgresPostsScope>(client: client)
+let database = CallerDatabase(
+    database: PostgresDatabase<PostgresPostsScope>(client: client)
+)
 
 // `callerId` is the authenticated user's ID, from your authentication layer.
 let titles = try await Caller.$id.withValue(callerId) {

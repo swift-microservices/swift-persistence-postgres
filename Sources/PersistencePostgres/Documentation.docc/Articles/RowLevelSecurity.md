@@ -57,38 +57,47 @@ return try await Caller.$id.withValue(caller.id) {
 }
 ```
 
-``PostgresDatabase`` applies the settings it was built with. One `Database` of the application's
-own, built once at startup, turns the caller into settings as each transaction begins and hands
-them to a ``PostgresDatabase`` for that transaction. Building one opens no connection: it is a
-value over the pool.
+A `Database` layer of the application, built once at startup around the ``PostgresDatabase``,
+turns the caller into a setting as each transaction begins. It adds the setting to those already
+bound in the task-local ``PostgresSettings/current`` and runs the database beneath it under the
+result:
 
 ```swift
-/// A database that scopes each transaction to the caller the task carries.
-struct CallerPostgresDatabase<Scope: PostgresScope>: Database {
-    let client: PostgresClient
+/// A database layer that scopes each transaction beneath it to the caller the task carries.
+struct CallerDatabase<Scope: Sendable>: Database {
+    let database: any Database<Scope>
 
     nonisolated(nonsending) func withTransaction<T: Sendable>(
         _ operation: (Scope) async throws -> T
     ) async throws -> T {
-        var settings: PostgresSettings = [:]
+        var settings = PostgresSettings.current
         if let callerId = Caller.id {
             settings["app.caller_user_id"] = callerId.uuidString.lowercased()
         }
-        let database = PostgresDatabase<Scope>(client: client, settings: settings)
-        return try await database.withTransaction(operation)
+        return try await PostgresSettings.$current.withValue(settings) {
+            try await database.withTransaction(operation)
+        }
     }
 }
+
+let database = CallerDatabase(
+    database: PostgresDatabase<PostgresPostsScope>(client: client)
+)
 ```
 
-That type is the only code that knows what a caller means to Postgres. Its `withTransaction`
-runs on the caller's actor, as ``PostgresDatabase/withTransaction(_:)`` does.
+That layer is the only code that knows what a caller means to Postgres. It runs on the caller's
+actor, as ``PostgresDatabase/withTransaction(_:)`` does, and layers stack: each adds what it knows
+and passes the rest along.
+
+Bind what describes the call. A setting that belongs to one database, such as its `role` or
+`application_name`, is given to that database when it is built, where it wins over a bound setting
+of the same name. A transaction therefore never runs with another database's value for it.
 
 ### No tenant means no setting
 
-A transaction begun by a database with no tenant in its settings runs without one. Under a policy
-like the one above that read returns no rows rather than failing. Write policies so that an
-unbound tenant sees nothing, and keep one integration test in each service that asserts exactly
-that.
+A transaction begun with no tenant bound runs without one. Under a policy like the one above that
+read returns no rows rather than failing. Write policies so that an unbound tenant sees nothing,
+and keep one integration test in each service that asserts exactly that.
 
 Work that must see every tenant, an administrator's report, a job run by another service, does
 not bind a tenant and does not run through the policed role at all: it connects as a role whose

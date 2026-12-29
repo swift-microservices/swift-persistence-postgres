@@ -14,9 +14,28 @@
 /// let settings: PostgresSettings = ["app.caller_user_id": userId.uuidString.lowercased()]
 /// ```
 ///
-/// Settings are passed to the database when it is built. Settings that differ from one call to
-/// the next, such as who is calling, are given to a database built for that call.
+/// A database applies the settings it was built with and the settings bound in the task's
+/// ``current``. Where both name a parameter, the database's own value wins.
 public struct PostgresSettings: Sendable, Hashable, ExpressibleByDictionaryLiteral {
+    /// The settings bound for the current task, which a ``PostgresDatabase`` applies to every
+    /// transaction it begins under that task.
+    ///
+    /// A `Database` layer adds what it knows to the settings already bound, and runs the database
+    /// beneath it under the result:
+    ///
+    /// ```swift
+    /// var settings = PostgresSettings.current
+    /// settings["app.caller_user_id"] = callerId.uuidString.lowercased()
+    /// return try await PostgresSettings.$current.withValue(settings) {
+    ///     try await database.withTransaction(operation)
+    /// }
+    /// ```
+    ///
+    /// Bind what describes the call, such as who is calling. A setting that belongs to one
+    /// database, such as its `role`, is passed to that database when it is built, where it wins
+    /// over a bound setting of the same name.
+    @TaskLocal public static var current: PostgresSettings = [:]
+
     var values: [String: String]
 
     /// An empty set of settings.
