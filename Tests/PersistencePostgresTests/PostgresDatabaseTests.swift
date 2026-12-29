@@ -160,7 +160,7 @@ struct PostgresDatabaseTests {
             )
 
             let taskSettings: PostgresSettings = ["app.caller_role": "user", "app.caller_user_id": "user-1"]
-            let bound = try await PostgresSettings.$current.withValue(taskSettings) {
+            let bound = try await withPostgresSettings(merging: taskSettings) {
                 try await database.withTransaction { scope in
                     (
                         role: try await scope.setting("app.caller_role"),

@@ -58,9 +58,9 @@ return try await Caller.$id.withValue(caller.id) {
 ```
 
 A `Database` layer of the application, built once at startup around the ``PostgresDatabase``,
-turns the caller into a setting as each transaction begins. It adds the setting to those already
-bound in the task-local ``PostgresSettings/current`` and runs the database beneath it under the
-result:
+turns the caller into a setting as each transaction begins. It binds the setting for the task with
+``withPostgresSettings(merging:_:)``, over the ones already bound, and runs the database beneath
+it:
 
 ```swift
 /// A database layer that scopes each transaction beneath it to the caller the task carries.
@@ -70,11 +70,11 @@ struct CallerDatabase<Scope: Sendable>: Database {
     nonisolated(nonsending) func withTransaction<T: Sendable>(
         _ operation: (Scope) async throws -> T
     ) async throws -> T {
-        var settings = PostgresSettings.current
+        var settings: PostgresSettings = [:]
         if let callerId = Caller.id {
             settings["app.caller_user_id"] = callerId.uuidString.lowercased()
         }
-        return try await PostgresSettings.$current.withValue(settings) {
+        return try await withPostgresSettings(merging: settings) {
             try await database.withTransaction(operation)
         }
     }

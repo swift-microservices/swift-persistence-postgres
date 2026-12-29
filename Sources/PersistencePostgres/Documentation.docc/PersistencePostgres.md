@@ -38,14 +38,12 @@ let database = PostgresDatabase<PostgresPostsScope>(
 )
 ```
 
-Settings that differ from one call to the next, such as who is calling, are bound in the
-task-local ``PostgresSettings/current`` by a `Database` layer of the application. The database
+Settings that differ from one call to the next, such as who is calling, are bound for the task
+by a `Database` layer of the application, with ``withPostgresSettings(merging:_:)``. The database
 applies them beneath its own: where both name a parameter, the database's own value wins.
 
 ```swift
-var settings = PostgresSettings.current
-settings["app.caller_user_id"] = caller.id.uuidString.lowercased()
-return try await PostgresSettings.$current.withValue(settings) {
+return try await withPostgresSettings(merging: ["app.caller_user_id": callerId]) {
     try await database.withTransaction(operation)
 }
 ```
@@ -76,6 +74,7 @@ func create(title: String) async throws {
 ### Settings
 
 - ``PostgresSettings``
+- ``withPostgresSettings(merging:_:)``
 
 ### Design
 

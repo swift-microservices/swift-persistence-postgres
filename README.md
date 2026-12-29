@@ -166,11 +166,12 @@ rollback does not undo changes the closure made to in-memory state.
 
 #### Row-level security with a per-transaction setting
 
-Settings that differ from call to call, such as who is calling, are bound in the task-local
-`PostgresSettings.current`. A `PostgresDatabase` applies them to every transaction it begins under
-that task, beneath the settings it was built with: where both name a parameter, the database's own
-value wins. A `Database` layer of the application binds them. It adds what it knows to the settings
-already bound and runs the database beneath it, so layers stack, each adding its own:
+Settings that differ from call to call, such as who is calling, are bound for the task with
+`withPostgresSettings(merging:)`. A `PostgresDatabase` applies them to every transaction it begins
+under that task, beneath the settings it was built with: where both name a parameter, the
+database's own value wins. A `Database` layer of the application binds them around the database
+beneath it. Each call lays its settings over the ones already bound, so layers stack, each adding
+its own:
 
 ```swift
 import Foundation
@@ -189,11 +190,11 @@ struct CallerDatabase<Scope: Sendable>: Database {
     nonisolated(nonsending) func withTransaction<T: Sendable>(
         _ operation: (Scope) async throws -> T
     ) async throws -> T {
-        var settings = PostgresSettings.current
+        var settings: PostgresSettings = [:]
         if let callerId = Caller.id {
             settings["app.caller_user_id"] = callerId.uuidString.lowercased()
         }
-        return try await PostgresSettings.$current.withValue(settings) {
+        return try await withPostgresSettings(merging: settings) {
             try await database.withTransaction(operation)
         }
     }
