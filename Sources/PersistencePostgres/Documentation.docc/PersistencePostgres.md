@@ -5,7 +5,7 @@ The Postgres driver for `Persistence`: transactions over a `PostgresClient`, wit
 ## Overview
 
 ``PostgresDatabase`` is a `Database` over a PostgresNIO connection pool. Each unit of work
-borrows a connection, begins a transaction, applies the ``PostgresSettings`` for the call,
+borrows a connection, begins a transaction, applies the database's ``PostgresSettings``,
 builds the application's ``PostgresScope`` on that connection, and hands it to the work.
 
 The transaction closure preserves the caller's actor isolation, including across suspension,
@@ -38,15 +38,18 @@ let database = PostgresDatabase<PostgresPostsScope>(
 )
 ```
 
-Where the caller becomes known, its settings are bound for every transaction under that task:
+A database applies the settings it was built with. Settings that differ from one call to the
+next, such as who is calling, go to a database built for that call, which costs nothing: it is a
+value over the pool.
 
 ```swift
-var operationContext = OperationContext.current
-operationContext.postgresSettings = ["app.caller_user_id": caller.id.uuidString.lowercased()]
-return try await OperationContext.withContext(operationContext) {
-    try await next(request, context)
-}
+let callerDatabase = PostgresDatabase<PostgresPostsScope>(
+    client: client,
+    settings: ["app.caller_user_id": caller.id.uuidString.lowercased()]
+)
 ```
+
+<doc:RowLevelSecurity> shows the `Database` an application wraps this in.
 
 ### Logging
 
@@ -93,8 +96,6 @@ default.
 ### Settings
 
 - ``PostgresSettings``
-- ``PostgresSettingsKey``
-- ``OperationContext/OperationContext/postgresSettings``
 
 ### Clients
 

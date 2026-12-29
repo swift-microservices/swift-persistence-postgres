@@ -3,7 +3,6 @@
 // See LICENSE for license information.
 
 import Logging
-import OperationContext
 import Persistence
 import PersistencePostgres
 import PostgresNIO
@@ -97,20 +96,20 @@ struct PostgresDatabaseTests {
     func cancellationRollsBack() async throws {
         try await PostgresClient.withClient(configuration: TestDatabase.configuration(maximumConnections: 1)) { client in
             let database: any Database<ConnectionScope> = PostgresDatabase(client: client)
+            let callerDatabase: any Database<ConnectionScope> = PostgresDatabase(
+                client: client,
+                settings: ["app.caller_user_id": "cancelled-caller"]
+            )
             let table = "cancelled_\(UInt32.random(in: 0...UInt32.max))"
             let (started, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
             let transaction = Task {
                 defer { continuation.finish() }
-                var context = OperationContext()
-                context.postgresSettings = ["app.caller_user_id": "cancelled-caller"]
-                try await OperationContext.withContext(context) {
-                    try await database.withTransaction { scope in
-                        try #require(try await scope.setting("app.caller_user_id") == "cancelled-caller")
-                        try await scope.connection.query("CREATE TABLE \(unescaped: table) (title TEXT)", logger: logger)
-                        continuation.yield(())
-                        try await Task.sleep(for: .seconds(60))
-                    }
+                try await callerDatabase.withTransaction { scope in
+                    try #require(try await scope.setting("app.caller_user_id") == "cancelled-caller")
+                    try await scope.connection.query("CREATE TABLE \(unescaped: table) (title TEXT)", logger: logger)
+                    continuation.yield(())
+                    try await Task.sleep(for: .seconds(60))
                 }
             }
             defer { transaction.cancel() }
@@ -137,48 +136,18 @@ struct PostgresDatabaseTests {
         // One connection in the pool, so the next transaction reuses the one that was configured.
         try await PostgresClient.withClient(configuration: TestDatabase.configuration(maximumConnections: 1)) { client in
             let database = PostgresDatabase<ConnectionScope>(client: client)
-            var context = OperationContext()
-            context.postgresSettings = ["app.caller_user_id": "user-1"]
+            let callerDatabase = PostgresDatabase<ConnectionScope>(
+                client: client,
+                settings: ["app.caller_user_id": "user-1"]
+            )
 
-            try await OperationContext.withContext(context) {
-                try await database.withTransaction { scope in
-                    try #require(try await scope.setting("app.caller_user_id") == "user-1")
-                }
+            try await callerDatabase.withTransaction { scope in
+                try #require(try await scope.setting("app.caller_user_id") == "user-1")
             }
             let afterCommit = try await database.withTransaction { scope in
                 try await scope.setting("app.caller_user_id")
             }
             #expect(afterCommit == nil)
-        }
-    }
-
-    @Test("Constant and context settings both apply inside the transaction; context wins on the same name")
-    func constantAndContextSettingsMerge() async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { client in
-            let database = PostgresDatabase<ConnectionScope>(
-                client: client,
-                settings: ["app.caller_role": "anonymous", "application_name": "tests"]
-            )
-
-            let unbound = try await database.withTransaction { scope in
-                try await scope.setting("app.caller_role")
-            }
-            #expect(unbound == "anonymous")
-
-            var context = OperationContext()
-            context.postgresSettings = ["app.caller_role": "user", "app.caller_user_id": "user-1"]
-            let bound = try await OperationContext.withContext(context) {
-                try await database.withTransaction { scope in
-                    (
-                        role: try await scope.setting("app.caller_role"),
-                        user: try await scope.setting("app.caller_user_id"),
-                        application: try await scope.setting("application_name")
-                    )
-                }
-            }
-            #expect(bound.role == "user", "The context overrides the constant of the same name.")
-            #expect(bound.user == "user-1", "A context-only setting applies.")
-            #expect(bound.application == "tests", "A constant the context does not name still applies.")
         }
     }
 

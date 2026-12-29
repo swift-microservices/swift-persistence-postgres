@@ -10,7 +10,7 @@ It runs each unit of work in a transaction over a PostgresNIO `PostgresClient`, 
 per-transaction settings so that Postgres row-level security can isolate one caller from another.
 
 - 🚀 One type, `PostgresDatabase`, turns a connection pool into a swift-persistence `Database`
-- 🔒 Per-call settings for row-level security, bound once where the caller becomes known
+- 🔒 Per-transaction settings for row-level security, so each call's transactions carry its caller
 - ⚙️ Client configuration read from [swift-configuration](https://github.com/apple/swift-configuration),
   one scoped reader per database role, behind a default trait
 - 📦 Built on [PostgresNIO](https://github.com/vapor/postgres-nio) 1.33.1, with no query layer
@@ -29,7 +29,7 @@ per-transaction settings so that Postgres row-level security can isolate one cal
 swift-persistence describes the transaction boundary of an application: a use case asks a
 `Database` for a transaction and receives a scope holding the repositories it may touch. This
 package is that database for Postgres. Each unit of work borrows a connection from the pool,
-begins a transaction, applies the settings for the call, builds your scope on that connection, and
+begins a transaction, applies the database's settings, builds your scope on that connection, and
 hands it to the work. Returning commits; throwing rolls back and rethrows the same error, unwrapped
 from PostgresNIO's transaction error, so a use case catches the error its repository threw.
 
@@ -64,7 +64,7 @@ Add the package, and the libraries your repositories use alongside it, to your `
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/swift-microservices/swift-persistence-postgres.git", from: "1.2.0"),
+    .package(url: "https://github.com/swift-microservices/swift-persistence-postgres.git", from: "2.0.0"),
     .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.33.1"),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.15.0"),
 ],
@@ -80,10 +80,9 @@ targets: [
 ]
 ```
 
-A target that imports `Persistence` or `OperationContext` itself, as the later examples do, also
-adds [swift-persistence](https://github.com/swift-microservices/swift-persistence) or
-[swift-operation-context](https://github.com/swift-microservices/swift-operation-context)
-`from: "1.0.0"` and the product of the same name.
+A target that imports `Persistence` itself, as the later examples do, also adds
+[swift-persistence](https://github.com/swift-microservices/swift-persistence) `from: "1.0.0"` and
+its `Persistence` product.
 
 ### Usage
 
@@ -132,7 +131,7 @@ let configuration = PostgresClient.Configuration(
 // Queries log to the task-local `Logger.current`, bound here for everything below.
 try await withLogger(Logger(label: "posts")) { _ in
     try await PostgresClient.withClient(configuration: configuration) { client in
-        // Constant settings apply to every transaction this database begins.
+        // The settings apply to every transaction this database begins.
         let database = PostgresDatabase<PostgresPostsScope>(
             client: client,
             settings: ["application_name": "posts"]
@@ -216,35 +215,51 @@ without swift-configuration, turn the default traits off:
 ```swift
 .package(
     url: "https://github.com/swift-microservices/swift-persistence-postgres.git",
-    from: "1.2.0",
+    from: "2.0.0",
     traits: []
 ),
 ```
 
 #### Row-level security with a per-transaction setting
 
-Settings that differ from call to call, such as who is calling, are bound in the task's
-`OperationContext` where the caller becomes known, typically your authentication middleware. Every
-transaction begun under that task applies them over the database's constant settings, and a
-setting bound in the context wins over a constant of the same name. With `database` from the
-first example:
+A `PostgresDatabase` applies the settings it was built with. It is a value over the pool, and
+building one opens no connection, so settings that differ from call to call, such as who is
+calling, go to a database built as that call's transaction begins. Use cases hold one `Database`
+built at startup, so the application wraps that step in a `Database` of its own, which reads the
+caller from wherever the application carries it, such as a task-local its authentication middleware
+binds:
 
 ```swift
 import Foundation
-import OperationContext
+import Persistence
 import PersistencePostgres
+import PostgresNIO
 
-/// Runs `operation` with every transaction it begins scoped to `callerId`.
-func withCaller<T>(_ callerId: UUID, operation: () async throws -> T) async throws -> T {
-    var operationContext = OperationContext.current
-    operationContext.postgresSettings = ["app.caller_user_id": callerId.uuidString.lowercased()]
-    return try await OperationContext.withContext(operationContext) {
-        try await operation()
+enum Caller {
+    /// The authenticated user's ID, bound where the caller becomes known.
+    @TaskLocal static var id: UUID?
+}
+
+/// A database that scopes each transaction to the caller the task carries.
+struct CallerPostgresDatabase<Scope: PostgresScope>: Database {
+    let client: PostgresClient
+
+    func withTransaction<T: Sendable>(
+        _ operation: (Scope) async throws -> T
+    ) async throws -> T {
+        var settings: PostgresSettings = [:]
+        if let callerId = Caller.id {
+            settings["app.caller_user_id"] = callerId.uuidString.lowercased()
+        }
+        let database = PostgresDatabase<Scope>(client: client, settings: settings)
+        return try await database.withTransaction(operation)
     }
 }
 
+let database = CallerPostgresDatabase<PostgresPostsScope>(client: client)
+
 // `callerId` is the authenticated user's ID, from your authentication layer.
-let titles = try await withCaller(callerId) {
+let titles = try await Caller.$id.withValue(callerId) {
     try await database.withTransaction { scope in
         try await scope.postRepository.titles()
     }
@@ -318,8 +333,6 @@ tests can hand the use case a database whose scope holds in-memory repositories.
   - Binding the tenant to the transaction so that policies can isolate it
 - [swift-persistence: Transactions and scopes](https://swiftpackageindex.com/swift-microservices/swift-persistence/documentation/persistence/transactionsandscopes)
   - What a transaction hands to the work inside it, and how a use case asks for it
-- [swift-operation-context](https://github.com/swift-microservices/swift-operation-context) - The
-  task-local context the per-call settings are bound in
 
 ## 🧰 Release Info
 
@@ -328,8 +341,8 @@ tests can hand the use case a database whose scope holds in-memory repositories.
 - Release notes: [GitHub Releases](https://github.com/swift-microservices/swift-persistence-postgres/releases)
 - Swift versions: CI tests Swift 6.3 and 6.4 on Linux (x86_64 and aarch64, plus the static Linux
   SDK), along with nightly toolchains, against PostgreSQL 18.
-- Dependencies: PostgresNIO 1.33.1, swift-persistence 1.0, swift-operation-context 1.0, swift-log
-  1.15, and, with the default `Configuration` trait, swift-configuration 1.6 and swift-nio-ssl 2.25.
+- Dependencies: PostgresNIO 1.33.1, swift-persistence 1.0, swift-log 1.15, and, with the default
+  `Configuration` trait, swift-configuration 1.6 and swift-nio-ssl 2.25.
 
 ## 🛠️ Support
 

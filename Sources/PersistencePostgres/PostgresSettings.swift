@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MIT
 // See LICENSE for license information.
 
-public import OperationContext
-
 /// Configuration parameters a ``PostgresDatabase`` applies to each transaction it begins.
 ///
 /// Every entry becomes `set_config(name, value, true)` at the start of the transaction, so it is
@@ -15,10 +13,8 @@ public import OperationContext
 /// let settings: PostgresSettings = ["app.caller_user_id": userId.uuidString.lowercased()]
 /// ```
 ///
-/// Constant settings are passed to the database when it is built. Settings that differ from one
-/// call to the next, such as who is calling, are bound in the task's `OperationContext` under
-/// ``OperationContext/OperationContext/postgresSettings`` by whatever layer establishes the caller,
-/// and the database reads them as each transaction begins.
+/// Settings are passed to the database when it is built. Settings that differ from one call to
+/// the next, such as who is calling, are given to a database built for that call.
 public struct PostgresSettings: Sendable, Hashable, ExpressibleByDictionaryLiteral {
     private var values: [String: String]
 
@@ -49,39 +45,8 @@ public struct PostgresSettings: Sendable, Hashable, ExpressibleByDictionaryLiter
         values.isEmpty
     }
 
-    /// These settings with `other` applied over them.
-    ///
-    /// Where both set a parameter, `other` wins.
-    public func merging(_ other: PostgresSettings) -> PostgresSettings {
-        PostgresSettings(values.merging(other.values, uniquingKeysWith: { $1 }))
-    }
-
     /// The parameters in name order, which is the order they are applied in.
     public var sorted: [(name: String, value: String)] {
         values.sorted { $0.key < $1.key }.map { (name: $0.key, value: $0.value) }
-    }
-}
-
-/// The `OperationContext` key under which the settings for the current call are bound.
-public enum PostgresSettingsKey: OperationContextKey {
-    public typealias Value = PostgresSettings
-}
-
-extension OperationContext {
-    /// The settings a ``PostgresDatabase`` applies to every transaction begun under this context,
-    /// over the constant ones it was built with.
-    ///
-    /// Bind them where the caller becomes known:
-    ///
-    /// ```swift
-    /// var operationContext = OperationContext.current
-    /// operationContext.postgresSettings = ["app.caller_user_id": caller.id.uuidString.lowercased()]
-    /// return try await OperationContext.withContext(operationContext) {
-    ///     try await next(request, context)
-    /// }
-    /// ```
-    public var postgresSettings: PostgresSettings? {
-        get { self[PostgresSettingsKey.self] }
-        set { self[PostgresSettingsKey.self] = newValue }
     }
 }

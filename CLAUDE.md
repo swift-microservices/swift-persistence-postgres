@@ -5,12 +5,11 @@ This package is the Postgres driver for swift-persistence. Read this before chan
 ## What this package is
 
 - One product, `PersistencePostgres`: `PostgresDatabase`, `PostgresScope`, `PostgresSettings`,
-  the `OperationContext` key the settings are bound under, `PostgresClient.withClient` for a
-  client that lives as long as one operation, and, behind the `Configuration` trait,
-  `PostgresClient.Configuration.init(config:)`.
-- It depends on swift-persistence by tag, PostgresNIO, swift-log, and swift-operation-context, and,
-  only when the `Configuration` trait is enabled (the default), on swift-configuration with its own
-  traits off (`traits: []`) and on swift-nio-ssl, whose `NIOSSL` that code imports. Nothing else.
+  `PostgresClient.withClient` for a client that lives as long as one operation, and, behind the
+  `Configuration` trait, `PostgresClient.Configuration.init(config:)`.
+- It depends on swift-persistence by tag, PostgresNIO, and swift-log, and, only when the
+  `Configuration` trait is enabled (the default), on swift-configuration with its own traits off
+  (`traits: []`) and on swift-nio-ssl, whose `NIOSSL` that code imports. Nothing else.
 - `Configuration` is a package trait, enabled by default. Code that uses swift-configuration is
   wrapped in `#if Configuration`, and the package builds and tests with `--disable-default-traits`.
 - Every unit of work is a transaction. Settings are applied with `set_config(name, value, true)`
@@ -22,8 +21,8 @@ This package is the Postgres driver for swift-persistence. Read this before chan
   transaction-local by design; a session-scoped caller on a pooled connection would leak to the
   next borrower.
 - Query, row, or connection abstractions. PostgresNIO's types are that layer.
-- Knowledge of what a caller is. The application binds `OperationContext.postgresSettings` where it
-  establishes the caller; this package only reads them.
+- Knowledge of what a caller is. A `PostgresDatabase` applies the settings it was built with; the
+  application builds one with a call's settings.
 - Migrations, pool sizing and timeouts. Those are the composition root's. `init(config:)` reads only
   the connection keys (host, port, database, user, password, TLS) from a reader the caller has
   already scoped; it never scopes the reader itself.
@@ -37,10 +36,9 @@ This package is the Postgres driver for swift-persistence. Read this before chan
   database suite fails, rather than skips, when `POSTGRES_HOST` is unset. Every behaviour the
   database promises has a test: caller isolation from an actor and from `@MainActor` across a
   query, commit on return, rollback and unwrapped rethrow on throw, rollback and cleared settings
-  on cancellation, settings visible inside and gone after commit and rollback, constant and
-  context settings merged with context winning, scope built on the transaction's connection, the
-  caller's logger used by each transaction, and a setting the server refuses thrown before the work
-  runs.
+  on cancellation, settings visible inside and gone after commit and rollback, scope built on the
+  transaction's connection, the caller's logger used by each transaction, and a setting the server
+  refuses thrown before the work runs.
 - `withClient` is proven without a server: caller isolation, a thrown error stopping the client
   and reaching the caller, and cancellation stopping the client.
 - `init(config:)` is proven without a server, from an `InMemoryProvider`: every key read, a reader

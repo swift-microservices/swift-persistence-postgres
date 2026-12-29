@@ -3,15 +3,14 @@
 // See LICENSE for license information.
 
 import Logging
-import OperationContext
 public import Persistence
 public import PostgresNIO
 
 /// A `Database` over a `PostgresClient` connection pool.
 ///
-/// Each unit of work borrows a connection, begins a transaction, applies the
-/// ``PostgresSettings`` for the call, builds the `Scope` on that connection, and hands it to the
-/// work. Returning commits; throwing rolls back and rethrows the same error.
+/// Each unit of work borrows a connection, begins a transaction, applies the database's
+/// ``PostgresSettings``, builds the `Scope` on that connection, and hands it to the work.
+/// Returning commits; throwing rolls back and rethrows the same error.
 ///
 /// The transaction and its `set_config` queries log to the task-local `Logger.current` of the
 /// task that calls ``withTransaction(_:)``, so the caller's `withLogger` scope applies.
@@ -22,6 +21,10 @@ public import PostgresNIO
 ///     settings: ["application_name": "posts"]
 /// )
 /// ```
+///
+/// A database is a value over the pool, and building one opens no connection. Where settings
+/// differ from one call to the next, such as who is calling, build a database with that call's
+/// settings as its transaction begins.
 public struct PostgresDatabase<Scope: PostgresScope>: Database {
     private let client: PostgresClient
     private let settings: PostgresSettings
@@ -30,8 +33,7 @@ public struct PostgresDatabase<Scope: PostgresScope>: Database {
     ///
     /// - Parameters:
     ///   - client: The connection pool to borrow from.
-    ///   - settings: Parameters applied to every transaction. Settings bound in the task's
-    ///     `OperationContext` are applied over these.
+    ///   - settings: Parameters applied to every transaction this database begins.
     public init(
         client: PostgresClient,
         settings: PostgresSettings = [:]
@@ -40,7 +42,7 @@ public struct PostgresDatabase<Scope: PostgresScope>: Database {
         self.settings = settings
     }
 
-    /// Runs `operation` in a transaction configured for the current call.
+    /// Runs `operation` in a transaction configured with the database's settings.
     ///
     /// The operation preserves the caller's actor isolation, including across suspension.
     /// Other work on that actor may run while the operation is suspended. Database rollback
@@ -50,15 +52,11 @@ public struct PostgresDatabase<Scope: PostgresScope>: Database {
     ///
     /// The logger is the task-local `Logger.current`, read as the transaction begins.
     ///
-    /// The settings are read from the `OperationContext` as the transaction begins, because the
-    /// caller differs from one call to the next while the database is built once at startup.
-    ///
     /// `PostgresTransactionError` is unwrapped to the error that caused the rollback, so a use
     /// case catches the error its repository threw rather than a wrapper around it.
     public func withTransaction<T: Sendable>(
         _ operation: (Scope) async throws -> T
     ) async throws -> T {
-        let settings = settings.merging(OperationContext.current.postgresSettings ?? [:])
         let logger = Logger.current
 
         do {
