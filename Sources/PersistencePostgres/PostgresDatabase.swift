@@ -65,7 +65,8 @@ public struct PostgresDatabase<Scope: PostgresScope>: Database {
 
         do {
             return try await client.withTransaction(logger: logger, isolation: #isolation) { connection in
-                for (name, value) in settings.sorted {
+                // Name order, so the settings are applied in the same order on every run.
+                for (name, value) in settings.values.sorted(by: { $0.key < $1.key }) {
                     // Reading the rows to the end surfaces the server's refusal of a setting, which
                     // arrives after `query` has returned.
                     let rows = try await connection.query(
