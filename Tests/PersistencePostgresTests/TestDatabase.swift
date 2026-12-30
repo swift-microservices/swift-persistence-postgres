@@ -38,6 +38,28 @@ enum TestDatabase {
         }
         return configuration
     }
+
+    /// Runs `operation` with a client for the test database: started in a task group and
+    /// cancelled when the operation returns or throws.
+    static func withClient<T: Sendable>(
+        maximumConnections: Int? = nil,
+        isolation: isolated (any Actor)? = #isolation,
+        operation: (PostgresClient) async throws -> T
+    ) async throws -> T {
+        let client = PostgresClient(
+            configuration: configuration(maximumConnections: maximumConnections),
+            backgroundLogger: Logger.current
+        )
+
+        return try await withThrowingTaskGroup { group in
+            group.addTask {
+                await client.run()
+            }
+            defer { group.cancelAll() }
+
+            return try await operation(client)
+        }
+    }
 }
 
 /// Fails each test of a suite that needs PostgreSQL when none is configured, rather than

@@ -5,7 +5,7 @@ The Postgres driver for `Persistence`: transactions over a `PostgresClient`, wit
 ## Overview
 
 ``PostgresDatabase`` is a `Database` over a PostgresNIO connection pool. Each unit of work
-borrows a connection, begins a transaction, applies the ``PostgresSettings`` for the call,
+borrows a connection, begins a transaction, applies the transaction's ``PostgresSettings``,
 builds the application's ``PostgresScope`` on that connection, and hands it to the work.
 
 The transaction closure preserves the caller's actor isolation, including across suspension,
@@ -38,15 +38,18 @@ let database = PostgresDatabase<PostgresPostsScope>(
 )
 ```
 
-Where the caller becomes known, its settings are bound for every transaction under that task:
+Settings that differ from one call to the next, such as who is calling, are bound for the task
+by a `Database` layer of the application, with ``withPostgresSettings(merging:_:)``. The database
+applies them beneath its own: where both name a parameter, the database's own value wins.
 
 ```swift
-var operationContext = OperationContext.current
-operationContext.postgresSettings = ["app.caller_user_id": caller.id.uuidString.lowercased()]
-return try await OperationContext.withContext(operationContext) {
-    try await next(request, context)
+return try await withPostgresSettings(merging: ["app.caller_user_id": callerId]) {
+    try await database.withTransaction(operation)
 }
 ```
+
+<doc:RowLevelSecurity> shows the whole layer. ``withPostgresSettings(_:_:)`` binds its settings
+in place of the ones already bound, for work that must run with none of them.
 
 ### Logging
 
@@ -62,27 +65,6 @@ func create(title: String) async throws {
 }
 ```
 
-``PostgresNIO/PostgresClient/withClient(configuration:isolation:operation:)`` gives the pool
-`Logger.current` for its background work.
-
-### Configuration
-
-With the `Configuration` package trait, on by default, a client configuration is read from a
-swift-configuration `ConfigReader`. Each pool reads the same keys from its own scope, so one source
-can configure a pool per database role:
-
-```swift
-let config = ConfigReader(provider: EnvironmentVariablesProvider())
-let app = try PostgresClient.Configuration(config: config.scoped(to: "postgres.app"))
-let migrator = try PostgresClient.Configuration(config: config.scoped(to: "postgres.migrator"))
-```
-
-The keys are `host`, `port`, `database`, `user`, `password`, `tls.mode`, `tls.trustRootsPath`,
-`tls.certificatePath`, and `tls.privateKeyPath`. TLS is required, with full certificate and host
-name verification, unless `tls.mode` is `disable`.
-``PostgresNIO/PostgresClient/Configuration/init(config:)`` documents each key, its type, and its
-default.
-
 ## Topics
 
 ### The database
@@ -93,13 +75,8 @@ default.
 ### Settings
 
 - ``PostgresSettings``
-- ``PostgresSettingsKey``
-- ``OperationContext/OperationContext/postgresSettings``
-
-### Clients
-
-- ``PostgresNIO/PostgresClient/Configuration/init(config:)``
-- ``PostgresNIO/PostgresClient/withClient(configuration:isolation:operation:)``
+- ``withPostgresSettings(_:_:)``
+- ``withPostgresSettings(merging:_:)``
 
 ### Design
 

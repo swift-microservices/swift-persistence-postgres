@@ -6,7 +6,7 @@ Binding the tenant to the transaction so that policies can isolate it.
 
 A row-level security policy reads the tenant from a setting that is local to the transaction.
 The sections below describe the policy, how long the setting lasts, where the tenant is bound,
-and what a transaction does when nothing is bound.
+and what a transaction does when no tenant is bound.
 
 ### Policies isolate tenants
 
@@ -44,27 +44,61 @@ settings into the next caller's transaction, whatever happened to the task that 
 
 ### Where the tenant is bound
 
-The tenant is known where a request enters the process. That layer binds the setting into the
-task's `OperationContext`, beside whatever identity it already binds there, and every transaction
-begun under that task reads it:
+The tenant is known where a request enters the process, and the application carries it from there
+to its use cases however it carries the caller, such as a task-local that layer binds:
 
 ```swift
-var operationContext = OperationContext.current
-operationContext.postgresSettings = ["app.caller_user_id": caller.id.uuidString.lowercased()]
-return try await OperationContext.withContext(operationContext) {
+enum Caller {
+    @TaskLocal static var id: UUID?
+}
+
+return try await Caller.$id.withValue(caller.id) {
     try await next(request, context)
 }
 ```
 
-Constant settings, such as `application_name`, are given to the database when it is built.
-Settings from the context are applied over them.
+A `Database` layer of the application, built once at startup around the ``PostgresDatabase``,
+turns the caller into a setting as each transaction begins. It binds the setting for the task with
+``withPostgresSettings(merging:_:)``, over the ones already bound, and runs the database beneath
+it:
 
-### Nothing bound means nothing applied
+```swift
+/// A database layer that scopes each transaction beneath it to the caller the task carries.
+struct CallerDatabase<Scope: Sendable>: Database {
+    let database: any Database<Scope>
 
-A transaction begun with no settings in the context runs with only the constants. Under a policy
-like the one above that read returns no rows rather than failing. Write policies so that an
-unbound tenant sees nothing, and keep one integration test in each service that asserts exactly
-that.
+    nonisolated(nonsending) func withTransaction<T: Sendable>(
+        _ operation: (Scope) async throws -> T
+    ) async throws -> T {
+        var settings: PostgresSettings = [:]
+        if let callerId = Caller.id {
+            settings["app.caller_user_id"] = callerId.uuidString.lowercased()
+        }
+        return try await withPostgresSettings(merging: settings) {
+            try await database.withTransaction(operation)
+        }
+    }
+}
+
+let database = CallerDatabase(
+    database: PostgresDatabase<PostgresPostsScope>(client: client)
+)
+```
+
+That layer is the only code that knows what a caller means to Postgres. It runs on the caller's
+actor, as ``PostgresDatabase/withTransaction(_:)`` does, and layers stack: each adds what it knows
+and passes the rest along. A layer that must run the database beneath it with none of the settings
+bound above it uses ``withPostgresSettings(_:_:)``, which binds its settings in their place.
+
+Bind what describes the call. A setting that belongs to one database, such as its `role` or
+`application_name`, is given to that database when it is built, where it wins over a bound setting
+of the same name. A transaction therefore never runs with another database's value for it.
+
+### No tenant means no setting
+
+A transaction begun with no tenant bound runs without one. Under a policy like the one above that
+read returns no rows rather than failing. Write policies so that an unbound tenant sees nothing,
+and keep one integration test in each service that asserts exactly that.
 
 Work that must see every tenant, an administrator's report, a job run by another service, does
 not bind a tenant and does not run through the policed role at all: it connects as a role whose

@@ -2,25 +2,34 @@
 // SPDX-License-Identifier: MIT
 // See LICENSE for license information.
 
-public import OperationContext
-
 /// Configuration parameters a ``PostgresDatabase`` applies to each transaction it begins.
 ///
 /// Every entry becomes `set_config(name, value, true)` at the start of the transaction, so it is
 /// visible to every statement inside and discarded when the transaction ends, whether by commit
-/// or by rollback. A parameter can be any Postgres setting, such as `statement_timeout`, or a
-/// custom one the application's policies read back with `current_setting`:
+/// or by rollback. Entries are applied in name order. A parameter can be any Postgres setting,
+/// such as `statement_timeout`, or a custom one the application's policies read back with
+/// `current_setting`:
 ///
 /// ```swift
 /// let settings: PostgresSettings = ["app.caller_user_id": userId.uuidString.lowercased()]
 /// ```
 ///
-/// Constant settings are passed to the database when it is built. Settings that differ from one
-/// call to the next, such as who is calling, are bound in the task's `OperationContext` under
-/// ``OperationContext/OperationContext/postgresSettings`` by whatever layer establishes the caller,
-/// and the database reads them as each transaction begins.
+/// A database applies the settings it was built with and the settings bound for the task, which
+/// ``withPostgresSettings(_:_:)`` and ``withPostgresSettings(merging:_:)`` bind and ``current``
+/// reads. Where both name a parameter, the database's own value wins.
 public struct PostgresSettings: Sendable, Hashable, ExpressibleByDictionaryLiteral {
-    private var values: [String: String]
+    /// The settings bound for the current task, which a ``PostgresDatabase`` applies to every
+    /// transaction it begins under that task.
+    ///
+    /// Empty until ``withPostgresSettings(_:_:)`` or ``withPostgresSettings(merging:_:)`` binds
+    /// some.
+    public static var current: PostgresSettings {
+        bound
+    }
+
+    @TaskLocal static var bound: PostgresSettings = [:]
+
+    var values: [String: String]
 
     /// An empty set of settings.
     public init() {
@@ -43,45 +52,64 @@ public struct PostgresSettings: Sendable, Hashable, ExpressibleByDictionaryLiter
         get { values[name] }
         set { values[name] = newValue }
     }
+}
 
-    /// Whether no parameter is set.
-    public var isEmpty: Bool {
-        values.isEmpty
-    }
-
-    /// These settings with `other` applied over them.
-    ///
-    /// Where both set a parameter, `other` wins.
-    public func merging(_ other: PostgresSettings) -> PostgresSettings {
-        PostgresSettings(values.merging(other.values, uniquingKeysWith: { $1 }))
-    }
-
-    /// The parameters in name order, which is the order they are applied in.
-    public var sorted: [(name: String, value: String)] {
-        values.sorted { $0.key < $1.key }.map { (name: $0.key, value: $0.value) }
+/// Runs `operation` with `settings` bound for the task, in place of the settings already bound.
+///
+/// Inside the operation ``PostgresSettings/current`` is `settings`, whatever was bound around it;
+/// the settings bound around it return when the operation ends. To add to them instead, use
+/// ``withPostgresSettings(merging:_:)``.
+///
+/// ```swift
+/// try await withPostgresSettings(["app.caller_user_id": callerId]) {
+///     try await database.withTransaction(operation)
+/// }
+/// ```
+///
+/// The operation preserves the caller's actor isolation, including across suspension.
+///
+/// - Parameters:
+///   - settings: The settings to bind.
+///   - operation: The work to run with them bound.
+/// - Returns: The value `operation` returned.
+/// - Throws: The error `operation` threw.
+public func withPostgresSettings<Result>(
+    _ settings: PostgresSettings,
+    _ operation: () async throws -> Result
+) async throws -> Result {
+    try await PostgresSettings.$bound.withValue(settings) {
+        try await operation()
     }
 }
 
-/// The `OperationContext` key under which the settings for the current call are bound.
-public enum PostgresSettingsKey: OperationContextKey {
-    public typealias Value = PostgresSettings
-}
+/// Runs `operation` with `settings` laid over the settings already bound for the task.
+///
+/// A parameter that `settings` names takes its value; every other bound setting is kept. Nested
+/// calls accumulate, so each `Database` layer adds what it knows and runs the database beneath
+/// it:
+///
+/// ```swift
+/// return try await withPostgresSettings(merging: ["app.caller_user_id": callerId]) {
+///     try await database.withTransaction(operation)
+/// }
+/// ```
+///
+/// Bind what describes the call, such as who is calling. A setting that belongs to one database,
+/// such as its `role`, is passed to that database when it is built, where it wins over a bound
+/// setting of the same name.
+///
+/// The operation preserves the caller's actor isolation, including across suspension.
+///
+/// - Parameters:
+///   - settings: The settings to lay over ``PostgresSettings/current``.
+///   - operation: The work to run with the result bound.
+/// - Returns: The value `operation` returned.
+/// - Throws: The error `operation` threw.
+public func withPostgresSettings<Result>(
+    merging settings: PostgresSettings,
+    _ operation: () async throws -> Result
+) async throws -> Result {
+    let merged = PostgresSettings.current.values.merging(settings.values) { _, new in new }
 
-extension OperationContext {
-    /// The settings a ``PostgresDatabase`` applies to every transaction begun under this context,
-    /// over the constant ones it was built with.
-    ///
-    /// Bind them where the caller becomes known:
-    ///
-    /// ```swift
-    /// var operationContext = OperationContext.current
-    /// operationContext.postgresSettings = ["app.caller_user_id": caller.id.uuidString.lowercased()]
-    /// return try await OperationContext.withContext(operationContext) {
-    ///     try await next(request, context)
-    /// }
-    /// ```
-    public var postgresSettings: PostgresSettings? {
-        get { self[PostgresSettingsKey.self] }
-        set { self[PostgresSettingsKey.self] = newValue }
-    }
+    return try await withPostgresSettings(PostgresSettings(merged), operation)
 }

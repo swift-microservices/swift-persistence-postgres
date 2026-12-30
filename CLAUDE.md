@@ -5,14 +5,9 @@ This package is the Postgres driver for swift-persistence. Read this before chan
 ## What this package is
 
 - One product, `PersistencePostgres`: `PostgresDatabase`, `PostgresScope`, `PostgresSettings`,
-  the `OperationContext` key the settings are bound under, `PostgresClient.withClient` for a
-  client that lives as long as one operation, and, behind the `Configuration` trait,
-  `PostgresClient.Configuration.init(config:)`.
-- It depends on swift-persistence by tag, PostgresNIO, swift-log, and swift-operation-context, and,
-  only when the `Configuration` trait is enabled (the default), on swift-configuration with its own
-  traits off (`traits: []`) and on swift-nio-ssl, whose `NIOSSL` that code imports. Nothing else.
-- `Configuration` is a package trait, enabled by default. Code that uses swift-configuration is
-  wrapped in `#if Configuration`, and the package builds and tests with `--disable-default-traits`.
+  and `withPostgresSettings(_:)` and `withPostgresSettings(merging:)`, which bind settings for a
+  task.
+- It depends on swift-persistence by tag, PostgresNIO, and swift-log. Nothing else.
 - Every unit of work is a transaction. Settings are applied with `set_config(name, value, true)`
   and are therefore transaction-local.
 
@@ -22,11 +17,12 @@ This package is the Postgres driver for swift-persistence. Read this before chan
   transaction-local by design; a session-scoped caller on a pooled connection would leak to the
   next borrower.
 - Query, row, or connection abstractions. PostgresNIO's types are that layer.
-- Knowledge of what a caller is. The application binds `OperationContext.postgresSettings` where it
-  establishes the caller; this package only reads them.
-- Migrations, pool sizing and timeouts. Those are the composition root's. `init(config:)` reads only
-  the connection keys (host, port, database, user, password, TLS) from a reader the caller has
-  already scoped; it never scopes the reader itself.
+- Knowledge of what a caller is. A `PostgresDatabase` applies the settings bound for the task
+  beneath the ones it was built with; a `Database` layer of the application binds a call's
+  settings with `withPostgresSettings(merging:)`.
+- Extensions on PostgresNIO's types, such as helpers that build, configure or run a
+  `PostgresClient`. The application owns its client; this package takes one.
+- Migrations, pool sizing and timeouts. Those are the composition root's.
 
 ## Swift
 
@@ -37,18 +33,13 @@ This package is the Postgres driver for swift-persistence. Read this before chan
   database suite fails, rather than skips, when `POSTGRES_HOST` is unset. Every behaviour the
   database promises has a test: caller isolation from an actor and from `@MainActor` across a
   query, commit on return, rollback and unwrapped rethrow on throw, rollback and cleared settings
-  on cancellation, settings visible inside and gone after commit and rollback, constant and
-  context settings merged with context winning, scope built on the transaction's connection, the
-  caller's logger used by each transaction, and a setting the server refuses thrown before the work
-  runs.
-- `withClient` is proven without a server: caller isolation, a thrown error stopping the client
-  and reaching the caller, and cancellation stopping the client.
-- `init(config:)` is proven without a server, from an `InMemoryProvider`: every key read, a reader
-  scoped per role, TLS required with full verification by default, `disable` ignoring the other
-  `tls` keys, trust roots from a file, a client certificate pair, and a missing required key, an
-  out-of-range port, an unknown `tls.mode`, half a client certificate pair, and an unreadable client
-  certificate each failing with an error that names the key. These tests are wrapped in
-  `#if Configuration`.
+  on cancellation, settings visible inside and gone after commit and rollback, the task's
+  settings applied beneath the database's own, scope built on the transaction's connection, the
+  caller's logger used by each transaction, and a setting the server refuses thrown before the
+  work runs.
+- Binding is proven without a server: nested `withPostgresSettings(merging:)` scopes accumulating
+  with the inner one winning, `withPostgresSettings(_:)` holding only its own settings, each
+  ending with its scope, and caller isolation.
 - Doc comments on every public declaration; the DocC catalog is the long-form explanation.
 - Use the checked-in `.swift-format`, copied exactly from apple/swift-temporal-sdk at
   `508797b5468dbc532f77c317bf9df0cb3231f5c1`: four-space indentation, 150-column lines,
@@ -69,8 +60,7 @@ This package is the Postgres driver for swift-persistence. Read this before chan
 
 ## CI
 
-The standard library CI from the swift-microservices-architect skill
-([A library's CI workflows](https://github.com/swift-microservices/swift-microservices-architect-skill/blob/main/skills/swift-microservices-architect/references/delivery.md#a-librarys-ci-workflows)).
+The standard library CI from [ci](https://github.com/swift-microservices/ci#a-library).
 Exceptions:
 
 - `postgres_image: postgres:18-alpine` runs the tests in the ci repository's `tests.yml` beside a

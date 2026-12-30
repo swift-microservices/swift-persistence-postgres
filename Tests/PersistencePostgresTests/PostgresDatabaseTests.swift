@@ -3,7 +3,6 @@
 // See LICENSE for license information.
 
 import Logging
-import OperationContext
 import Persistence
 import PersistencePostgres
 import PostgresNIO
@@ -30,7 +29,7 @@ struct PostgresDatabaseTests {
     @MainActor
     func transactionInheritsMainActorIsolation() async throws {
         let state = LocalState()
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { client in
+        try await TestDatabase.withClient { client in
             let database: any Database<ConnectionScope> = PostgresDatabase(client: client)
 
             try await database.withTransaction { scope in
@@ -47,7 +46,7 @@ struct PostgresDatabaseTests {
 
     @Test("Returning commits the work")
     func returningCommits() async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { client in
+        try await TestDatabase.withClient { client in
             let database = PostgresDatabase<ConnectionScope>(client: client)
             let table = "commits_\(UInt32.random(in: 0...UInt32.max))"
 
@@ -73,7 +72,7 @@ struct PostgresDatabaseTests {
     // would survive the rollback, so this also proves the scope shares the transaction.
     @Test("Throwing rolls back the scope's work and rethrows the same error, unwrapped")
     func throwingRollsBack() async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { client in
+        try await TestDatabase.withClient { client in
             let database: any Database<ConnectionScope> = PostgresDatabase(client: client)
             let table = "rollbacks_\(UInt32.random(in: 0...UInt32.max))"
 
@@ -95,22 +94,22 @@ struct PostgresDatabaseTests {
 
     @Test("Cancellation rolls back work and clears settings before the connection is reused")
     func cancellationRollsBack() async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration(maximumConnections: 1)) { client in
+        try await TestDatabase.withClient(maximumConnections: 1) { client in
             let database: any Database<ConnectionScope> = PostgresDatabase(client: client)
+            let callerDatabase: any Database<ConnectionScope> = PostgresDatabase(
+                client: client,
+                settings: ["app.caller_user_id": "cancelled-caller"]
+            )
             let table = "cancelled_\(UInt32.random(in: 0...UInt32.max))"
             let (started, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
             let transaction = Task {
                 defer { continuation.finish() }
-                var context = OperationContext()
-                context.postgresSettings = ["app.caller_user_id": "cancelled-caller"]
-                try await OperationContext.withContext(context) {
-                    try await database.withTransaction { scope in
-                        try #require(try await scope.setting("app.caller_user_id") == "cancelled-caller")
-                        try await scope.connection.query("CREATE TABLE \(unescaped: table) (title TEXT)", logger: logger)
-                        continuation.yield(())
-                        try await Task.sleep(for: .seconds(60))
-                    }
+                try await callerDatabase.withTransaction { scope in
+                    try #require(try await scope.setting("app.caller_user_id") == "cancelled-caller")
+                    try await scope.connection.query("CREATE TABLE \(unescaped: table) (title TEXT)", logger: logger)
+                    continuation.yield(())
+                    try await Task.sleep(for: .seconds(60))
                 }
             }
             defer { transaction.cancel() }
@@ -135,15 +134,15 @@ struct PostgresDatabaseTests {
     @Test("Settings are gone once the transaction commits")
     func settingsAreTransactionLocal() async throws {
         // One connection in the pool, so the next transaction reuses the one that was configured.
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration(maximumConnections: 1)) { client in
+        try await TestDatabase.withClient(maximumConnections: 1) { client in
             let database = PostgresDatabase<ConnectionScope>(client: client)
-            var context = OperationContext()
-            context.postgresSettings = ["app.caller_user_id": "user-1"]
+            let callerDatabase = PostgresDatabase<ConnectionScope>(
+                client: client,
+                settings: ["app.caller_user_id": "user-1"]
+            )
 
-            try await OperationContext.withContext(context) {
-                try await database.withTransaction { scope in
-                    try #require(try await scope.setting("app.caller_user_id") == "user-1")
-                }
+            try await callerDatabase.withTransaction { scope in
+                try #require(try await scope.setting("app.caller_user_id") == "user-1")
             }
             let afterCommit = try await database.withTransaction { scope in
                 try await scope.setting("app.caller_user_id")
@@ -152,22 +151,16 @@ struct PostgresDatabaseTests {
         }
     }
 
-    @Test("Constant and context settings both apply inside the transaction; context wins on the same name")
-    func constantAndContextSettingsMerge() async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { client in
+    @Test("The task's settings and the database's own both apply inside the transaction; the database's own win on the same name")
+    func taskAndDatabaseSettingsApply() async throws {
+        try await TestDatabase.withClient { client in
             let database = PostgresDatabase<ConnectionScope>(
                 client: client,
-                settings: ["app.caller_role": "anonymous", "application_name": "tests"]
+                settings: ["app.caller_role": "service", "application_name": "tests"]
             )
 
-            let unbound = try await database.withTransaction { scope in
-                try await scope.setting("app.caller_role")
-            }
-            #expect(unbound == "anonymous")
-
-            var context = OperationContext()
-            context.postgresSettings = ["app.caller_role": "user", "app.caller_user_id": "user-1"]
-            let bound = try await OperationContext.withContext(context) {
+            let taskSettings: PostgresSettings = ["app.caller_role": "user", "app.caller_user_id": "user-1"]
+            let bound = try await withPostgresSettings(merging: taskSettings) {
                 try await database.withTransaction { scope in
                     (
                         role: try await scope.setting("app.caller_role"),
@@ -176,15 +169,20 @@ struct PostgresDatabaseTests {
                     )
                 }
             }
-            #expect(bound.role == "user", "The context overrides the constant of the same name.")
-            #expect(bound.user == "user-1", "A context-only setting applies.")
-            #expect(bound.application == "tests", "A constant the context does not name still applies.")
+            #expect(bound.role == "service", "The database's own setting wins over the task's of the same name.")
+            #expect(bound.user == "user-1", "A setting only the task names applies.")
+            #expect(bound.application == "tests", "A setting only the database names applies.")
+
+            let unbound = try await database.withTransaction { scope in
+                try await scope.setting("app.caller_user_id")
+            }
+            #expect(unbound == nil, "The task's settings end with their scope.")
         }
     }
 
     @Test("Each transaction logs to the logger bound where it begins, not where the database was built")
     func transactionLogsToTaskLocalLogger() async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { client in
+        try await TestDatabase.withClient { client in
             let database = PostgresDatabase<ConnectionScope>(client: client, settings: ["application_name": "tests"])
 
             for _ in 0..<2 {
@@ -199,7 +197,7 @@ struct PostgresDatabaseTests {
 
     @Test("A setting the server refuses throws its error before the work runs")
     func refusedSettingThrows() async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { client in
+        try await TestDatabase.withClient { client in
             let database = PostgresDatabase<ConnectionScope>(client: client, settings: ["role": "missing_role"])
 
             let error = await #expect(throws: PSQLError.self) {
@@ -218,7 +216,7 @@ private actor TransactionCaller {
     var calls: Int { state.calls }
 
     func run(logger: Logger) async throws {
-        try await PostgresClient.withClient(configuration: TestDatabase.configuration()) { client in
+        try await TestDatabase.withClient { client in
             let database: any Database<ConnectionScope> = PostgresDatabase(client: client)
 
             try await database.withTransaction { scope in
